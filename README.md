@@ -3,8 +3,8 @@
 TypeScript and JavaScript client for the Tyxter Messaging API, with typed resources
 and a Node.js webhook signature verifier.
 
-This checkout mirrors SDK **0.9.0** from source commit
-`85ba07ae1476c8a0fbbaebfc275c6ebcc82631ed`. [SOURCE.json](./SOURCE.json) records the selected source
+This checkout contains SDK **0.11.0** from source commit
+`62d434bee068965f03c7c2a4b2fb17a651403f09`. [SOURCE.json](./SOURCE.json) records the selected source
 revision and SHA-256 digests of its SDK inputs. Runtime TypeScript files are copied
 without modification. Build configuration and repository guidance are generated
 for this standalone checkout.
@@ -12,13 +12,13 @@ for this standalone checkout.
 Install the published package in your application:
 
 ```sh
-pnpm add @tyxter/sdk-js
+pnpm add tyxter
 ```
 
 Use Node.js 22.12 or newer. The package is ESM.
 
 ```ts
-import { Tyxter, TyxterApiError } from '@tyxter/sdk-js';
+import { Tyxter, TyxterApiError } from 'tyxter';
 
 const tyxter = new Tyxter({ apiKey: process.env.TYXTER_API_KEY! });
 
@@ -68,7 +68,7 @@ The verifier is also available as a dedicated package export. Preserve the
 unparsed request body when verifying a webhook:
 
 ```ts
-import { verifyWebhookSignature } from '@tyxter/sdk-js/webhook-verifier';
+import { verifyWebhookSignature } from 'tyxter/webhook-verifier';
 
 const valid = verifyWebhookSignature({
   secret: webhookSecret,
@@ -99,8 +99,8 @@ depend on private workspace packages. The Salvy documentation-discoverability
 test also stays there because it checks the canonical monorepo README. Passing
 these portable tests does not establish full API conformance.
 
-Canonical development and npm publishing remain in the development monorepo.
-This generated package has `private: true` to prevent accidental npm publication.
-Report bugs or propose changes through [public issues](https://github.com/tyxter-dev/tyxter-node/issues);
+Canonical implementation and full contract checks remain in the development monorepo.
+This repository builds and publishes `tyxter` through GitHub Actions. See [MIGRATION.md](./MIGRATION.md) when upgrading from `@tyxter/sdk-js`.
+Report bugs or propose changes through [public issues](https://github.com/tyxter/tyxter-node/issues);
 see [CONTRIBUTING.md](./CONTRIBUTING.md). Release notes are in
 [CHANGELOG.md](./CHANGELOG.md). The SDK is [MIT licensed](./LICENSE).

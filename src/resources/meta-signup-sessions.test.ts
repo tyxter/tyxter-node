@@ -72,3 +72,30 @@ describe('MetaSignupSessionsResource', () => {
     expect(calls[0]?.method).toBe('GET');
   });
 });
+
+it('returns the terminal hosted handoff failure for integrating-agent retry (#1204)', async () => {
+  const error = {
+    code: 'meta_signup_session_expired',
+    reason: 'meta_signup_callback_lost',
+    message: 'Re-run signup without ad/privacy blocking.',
+    feedback: { endpoint: '/v1/feedback', method: 'POST' },
+  };
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        id: 'mss_123',
+        object: 'meta_signup_session',
+        status: 'failed',
+        url: null,
+        error,
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+  );
+  const client = new Tyxter({ apiKey: 'tx_live_test', baseUrl: 'http://test', fetch });
+  expect(await client.metaSignupSessions.retrieve('mss_123')).toMatchObject({
+    status: 'failed',
+    url: null,
+    error,
+  });
+});

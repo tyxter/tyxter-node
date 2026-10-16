@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Tyxter } from '../client.js';
+import { WhatsAppMessage } from '../index.js';
 
 type CapturedCall = {
   url: string;
@@ -87,6 +88,26 @@ describe('MessagesResource', () => {
         type: 'template',
         template: { name: 'order_shipped' },
       },
+    });
+  });
+
+  it('posts the README raw builder request built with the package-entry WhatsAppMessage', async () => {
+    const { client, calls } = withCapture();
+    await client.messages.create(
+      WhatsAppMessage.text({
+        from: 'phone_number_id',
+        to: '+5511999999999',
+        body: 'Built with the SDK payload builder.',
+      }),
+    );
+
+    expect(calls[0]?.url).toBe('http://test/v1/messages');
+    expect(calls[0]?.method).toBe('POST');
+    expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({
+      channel: 'whatsapp',
+      sender: { type: 'whatsapp_phone_number', id: 'phone_number_id' },
+      recipient: { type: 'phone_e164', id: '+5511999999999' },
+      message: { type: 'text', text: { body: 'Built with the SDK payload builder.' } },
     });
   });
 
@@ -470,6 +491,22 @@ describe('MessagesResource', () => {
     expect(calls[0]?.method).toBe('GET');
   });
 
+  it('serializes a newer-than filter together with the paging cursor', async () => {
+    const { client, calls } = withCapture({
+      object: 'list',
+      data: [],
+      has_more: false,
+      next_cursor: null,
+    });
+    await client.messages.list({
+      created_after: '2026-10-11T10:00:00.000+03:00',
+      starting_after: 'cursor',
+    });
+    const url = new URL(calls[0]!.url);
+    expect(url.searchParams.get('created_after')).toBe('2026-10-11T10:00:00.000+03:00');
+    expect(url.searchParams.get('starting_after')).toBe('cursor');
+  });
+
   it('GETs /v1/messages/:id for retrieve', async () => {
     const { client, calls } = withCapture(messageDetail());
     await client.messages.retrieve('msg_123');
@@ -671,3 +708,134 @@ function messageDetail() {
     events: [],
   };
 }
+
+describe('reaction requests (#1333)', () => {
+  it.each(['👍', ''])(
+    'sends a typed reaction %s with idempotency and trace headers',
+    async (emoji) => {
+      const { client, calls } = withCapture();
+      await client.messages.create(
+        {
+          channel: 'whatsapp',
+          sender: { type: 'whatsapp_phone_number', id: 'phone_a' },
+          recipient: { type: 'phone_e164', id: '+5511999999999' },
+          message: { type: 'reaction', reaction: { message_id: 'msg_target', emoji } },
+        },
+        { idempotencyKey: 'reaction-key', traceId: 'trc_reaction' },
+      );
+      expect(JSON.parse(calls[0]!.body ?? '{}').message).toEqual({
+        type: 'reaction',
+        reaction: { message_id: 'msg_target', emoji },
+      });
+      expect(calls[0]?.headers).toMatchObject({
+        'idempotency-key': 'reaction-key',
+        'tyxter-trace-id': 'trc_reaction',
+      });
+    },
+  );
+});
+
+it('preserves reply_to through sendText and sends the idempotency key (#1334)', async () => {
+  const { client, calls } = withCapture();
+  await client.messages.sendText(
+    {
+      channel: 'whatsapp',
+      sender: { type: 'whatsapp_phone_number', id: 'phone_a' },
+      recipient: { type: 'phone_e164', id: '+5511999999999' },
+      text: { body: 'answer' },
+      reply_to: { message_id: 'msg_original' },
+    },
+    { idempotencyKey: 'reply_once' },
+  );
+  expect(JSON.parse(calls[0]!.body!)).toMatchObject({ reply_to: { message_id: 'msg_original' } });
+  expect(calls[0]!.headers['idempotency-key']).toBe('reply_once');
+});
+
+describe('WhatsApp quote helpers (#1334)', () => {
+  const base = {
+    from: 'phone_a',
+    to: '+5511999999999',
+    reply_to: { message_id: 'msg_original' },
+    metadata: { order_id: 'ord_a' },
+  };
+  const options = { idempotencyKey: 'reply_once', traceId: 'trc_reply' };
+  const cases = [
+    ['text', (client: Tyxter) => client.whatsapp.sendText({ ...base, body: 'answer' }, options)],
+    [
+      'media',
+      (client: Tyxter) =>
+        client.whatsapp.sendMedia(
+          { ...base, media: { kind: 'image', link: 'https://example.com/image.png' } },
+          options,
+        ),
+    ],
+    [
+      'generated audio',
+      (client: Tyxter) =>
+        client.whatsapp.sendAudioFromText(
+          {
+            ...base,
+            tts: {
+              type: 'tts',
+              provider: 'openai',
+              text: 'answer',
+              voice: 'alloy',
+              language: 'en-US',
+            },
+          },
+          options,
+        ),
+    ],
+    [
+      'template',
+      (client: Tyxter) =>
+        client.whatsapp.sendTemplate({ ...base, name: 'hello', language: 'en_US' }, options),
+    ],
+    [
+      'interactive',
+      (client: Tyxter) =>
+        client.whatsapp.sendInteractive(
+          {
+            ...base,
+            interactive: {
+              type: 'button',
+              body: { text: 'Choose' },
+              action: { buttons: [{ type: 'reply', reply: { id: 'yes', title: 'Yes' } }] },
+            },
+          },
+          options,
+        ),
+    ],
+    [
+      'flow',
+      (client: Tyxter) =>
+        client.whatsapp.sendFlow(
+          {
+            ...base,
+            flow: {
+              type: 'flow',
+              body: { text: 'Choose' },
+              action: {
+                name: 'flow',
+                parameters: { flow_id: 'flow_a', flow_token: 'token_a', flow_cta: 'Start' },
+              },
+            },
+          },
+          options,
+        ),
+    ],
+  ] as const;
+
+  it.each(cases)('preserves reply_to, metadata and request headers for %s', async (_name, send) => {
+    const { client, calls } = withCapture();
+    await send(client);
+    expect(JSON.parse(calls[0]?.body ?? '{}')).toMatchObject({
+      reply_to: base.reply_to,
+      metadata: base.metadata,
+    });
+    expect(calls[0]?.headers).toMatchObject({
+      'idempotency-key': options.idempotencyKey,
+      'tyxter-trace-id': options.traceId,
+    });
+  });
+});

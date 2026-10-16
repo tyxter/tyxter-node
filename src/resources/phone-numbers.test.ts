@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PhoneRenewalSummary } from '../contracts.js';
+import type { PhoneNumberOrderResponse, PhoneRenewalSummary } from '../contracts.js';
 import { Tyxter } from '../client.js';
 
 type CapturedCall = {
@@ -166,6 +166,39 @@ describe('PhoneNumbersResource', () => {
     expect(calls[0]?.method).toBe('POST');
   });
 
+  it('createOrder POSTs the order body with its optional idempotency-key (#1361)', async () => {
+    const { client, calls } = withCapture(orderFixture);
+    const order = await client.phoneNumbers.createOrder(
+      { ddd: '11', display_name: 'Sales', purpose: 'Sales line' },
+      { idempotencyKey: 'idem-order-1' },
+    );
+    expect(calls[0]?.url).toBe('http://test/v1/phone-numbers/orders');
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.headers['idempotency-key']).toBe('idem-order-1');
+    expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({
+      ddd: '11',
+      display_name: 'Sales',
+      purpose: 'Sales line',
+    });
+    expect(order.approval_url).toBe(orderFixture.approval_url);
+
+    await client.phoneNumbers.createOrder({ ddd: '11' });
+    expect(calls[1]?.headers['idempotency-key']).toBeUndefined();
+  });
+
+  it('retrieveOrder GETs /v1/phone-numbers/orders/:order_id with the id encoded (#1361)', async () => {
+    const { client, calls } = withCapture({
+      ...orderFixture,
+      status: 'expired',
+      approval_url: null,
+      failure: { code: 'phone_number_order_expired', message: 'Create a new order.' },
+    });
+    const order = await client.phoneNumbers.retrieveOrder('pno/1');
+    expect(calls[0]?.url).toBe('http://test/v1/phone-numbers/orders/pno%2F1');
+    expect(calls[0]?.method).toBe('GET');
+    expect(order.failure?.code).toBe('phone_number_order_expired');
+  });
+
   it('disconnect DELETEs /v1/phone-numbers/:id', async () => {
     const { client, calls } = withCapture();
     await client.phoneNumbers.disconnect('pn_test_1');
@@ -227,7 +260,67 @@ describe('PhoneNumbersResource', () => {
       target_environment_id: 'env_b',
     });
   });
+
+  it('encodes the phone id as one path segment on every phone-number id route (#1401)', async () => {
+    const { client, calls } = withCapture();
+    const id = 'pn/../x?y#z';
+    const transfer = {
+      source_project_id: 'prj_a',
+      source_environment_id: 'env_a',
+      target_project_id: 'prj_b',
+      target_environment_id: 'env_b',
+      confirm_phone_number_id: id,
+    };
+    await client.phoneNumbers.retrieve(id);
+    await client.phoneNumbers.disconnect(id);
+    await client.phoneNumbers.release(id);
+    await client.phoneNumbers.transfer(id, transfer);
+    await client.phoneNumbers.convertToByon(id, 'idem-convert-encoded');
+    await client.phoneNumbers.completeSalvyRegistration(
+      id,
+      { meta_phone_number_id: 'meta_phone_1' },
+      'idem-complete-encoded',
+    );
+    const segment = 'pn%2F..%2Fx%3Fy%23z';
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      `GET http://test/v1/phone-numbers/${segment}`,
+      `DELETE http://test/v1/phone-numbers/${segment}`,
+      `POST http://test/v1/phone-numbers/${segment}/release`,
+      `POST http://test/v1/phone-numbers/${segment}/transfer`,
+      `POST http://test/v1/phone-numbers/${segment}/convert-to-byon`,
+      `POST http://test/v1/phone-numbers/${segment}/salvy/complete-registration`,
+    ]);
+  });
 });
+
+const orderFixture: PhoneNumberOrderResponse = {
+  object: 'phone_number_order',
+  id: 'pno_1',
+  status: 'awaiting_approval',
+  project_id: 'prj_1',
+  environment_id: 'env_1',
+  ddd: '11',
+  display_name: 'Sales',
+  purpose: 'Sales line',
+  preview: {
+    status: 'forecast',
+    computed_at: '2026-10-13T15:00:00.000Z',
+    activation: {
+      amount_brl: '50.0000',
+      period_start: '2026-10-01T00:00:00.000Z',
+      period_end: '2026-11-01T00:00:00.000Z',
+    },
+    charges: [],
+  },
+  terms_version: 'phone_rental_v1',
+  approval_url: 'https://app.tyxter.com/phone-number-orders/approve?order_id=pno_1',
+  expires_at: '2026-10-14T15:00:00.000Z',
+  phone_number_id: null,
+  failure: null,
+  created_at: '2026-10-13T15:00:00.000Z',
+  approved_at: null,
+  declined_at: null,
+};
 
 function risk(overrides: Partial<PhoneRenewalSummary> = {}): PhoneRenewalSummary {
   return {

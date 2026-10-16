@@ -92,8 +92,8 @@ export class GroupsResource {
    * `GET /v1/groups/:group_id` (scope `groups:read`). `groupId` is the Tyxter
    * group id, never Meta's. The id is percent-encoded into one path segment,
    * so a personal WhatsApp group invite link or app group id is refused with
-   * `422 personal_whatsapp_group_not_supported` (an invite link sent unencoded
-   * by a raw HTTP call matches no route: `404 route_not_found`); any other
+   * `422 personal_whatsapp_group_not_supported`. Authenticated raw GET calls
+   * under the documented invite-host teaching routes also return that 422; any other
    * unknown id is `404 group_not_found`.
    */
   async retrieve(groupId: string): Promise<GroupResponse> {

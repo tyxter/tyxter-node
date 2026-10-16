@@ -70,8 +70,14 @@ export class BillingResource {
     list: (query: ListInvoicesQuery = {}) => this.listInvoices(query),
     download: (invoiceId: string) => this.downloadInvoice(invoiceId),
   };
+  /**
+   * @deprecated Read `renewal` on `phoneNumbers.list()` / `phoneNumbers.retrieve()` for each
+   * number's current month. These history routes keep answering but record no new cycle.
+   */
   readonly phoneRenewals = {
+    /** @deprecated Read `renewal` on `phoneNumbers.list()` instead. */
     list: (query: ListPhoneRenewalsQuery = {}) => this.listPhoneRenewals(query),
+    /** @deprecated Read `renewal` on `phoneNumbers.retrieve()` instead. */
     retrieve: (cycleId: string) => this.retrievePhoneRenewal(cycleId),
   };
   readonly phoneManagement = {
@@ -138,9 +144,13 @@ export class BillingResource {
   }
 
   /**
-   * Lists prepaid continuing-rental decisions in the API key's exact tenant,
-   * project, and environment. This is read-only account-recovery state, not a
-   * manual renewal operation, and remains available on exhausted production keys.
+   * Lists the renewal cycles recorded by the retired prepaid renewal design in the API
+   * key's exact tenant, project, and environment; no new cycle is recorded. Read-only,
+   * never a renewal operation, and available on exhausted production keys.
+   *
+   * @deprecated Read `renewal` on `phoneNumbers.list()` / `phoneNumbers.retrieve()`: it
+   * reports each number's current month (next charge on the 1st, unpaid state, and the
+   * release instant on the free plan).
    */
   async listPhoneRenewals(query: ListPhoneRenewalsQuery = {}): Promise<ListPhoneRenewalsResponse> {
     const qs = toQs({
@@ -151,7 +161,12 @@ export class BillingResource {
     return this.http.request<ListPhoneRenewalsResponse>('GET', `/v1/billing/phone-renewals${qs}`);
   }
 
-  /** Retrieves one exact-scope renewal cycle; unknown and cross-scope ids return phone_renewal_not_found. */
+  /**
+   * Retrieves one exact-scope recorded renewal cycle; unknown and cross-scope ids return
+   * phone_renewal_not_found.
+   *
+   * @deprecated Read `renewal` on `phoneNumbers.retrieve()` instead.
+   */
   async retrievePhoneRenewal(cycleId: string): Promise<PhoneRenewalResponse> {
     return this.http.request<PhoneRenewalResponse>('GET', `/v1/billing/phone-renewals/${cycleId}`);
   }

@@ -12,11 +12,13 @@ import type { HttpClient } from '../client.js';
 import { toQs } from './internal.js';
 
 type MessageKind = CreateMessageRequest['message']['type'];
-type CreateMessageInput<TType extends MessageKind> = Omit<
-  Extract<CreateMessageRequest, { message: { type: TType } }>,
-  'message'
-> &
-  Omit<Extract<CreateMessageRequest, { message: { type: TType } }>['message'], 'type'>;
+type FlattenMessageInput<TRequest extends CreateMessageRequest> =
+  TRequest extends CreateMessageRequest
+    ? Omit<TRequest, 'message'> & Omit<TRequest['message'], 'type'>
+    : never;
+type CreateMessageInput<TType extends MessageKind> = FlattenMessageInput<
+  Extract<CreateMessageRequest, { message: { type: TType } }>
+>;
 export type CreateMessageOptions = { idempotencyKey?: string; traceId?: string };
 export type TypingIndicatorOptions = { traceId?: string };
 /** Required because retry creates one bounded manual transcription generation. */

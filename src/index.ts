@@ -1,4 +1,10 @@
-export { Tyxter, TyxterBootstrap, HttpClient, PublicHttpClient } from './client.js';
+export {
+  Tyxter,
+  /** @public Customer API; no code in this repository calls it (#1433). */
+  TyxterBootstrap,
+  HttpClient,
+  PublicHttpClient,
+} from './client.js';
 export type { TyxterBootstrapOptions, TyxterClientOptions } from './client.js';
 export type * from './contracts.js';
 export type * from './display-name-contracts.js';
@@ -6,7 +12,9 @@ export { TyxterApiError } from './api-error.js';
 export {
   InstagramMessage,
   WhatsAppChannelMessage,
+  /** @public Customer API; no code in this repository calls it (#1433). */
   WhatsAppMessage,
+  /** @public Customer API; no code in this repository calls it (#1433). */
   WhatsAppTemplate,
 } from './message-builders.js';
 export type {

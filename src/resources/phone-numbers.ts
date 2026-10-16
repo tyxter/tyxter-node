@@ -2,9 +2,11 @@ import type { PhoneNumberMutationResponse } from '../display-name-contracts.js';
 import type {
   ConnectPhoneNumberRequest,
   CompleteSalvyPhoneRegistrationRequest,
+  CreatePhoneNumberOrderRequest,
   ImportSalvyPhoneNumberRequest,
   ListAvailableRegionsResponse,
   ListPhoneNumbersResponse,
+  PhoneNumberOrderResponse,
   PhoneNumberResponse,
   PhoneNumberReadResponse,
   ProvisionPhoneNumberRequest,
@@ -23,9 +25,22 @@ export class PhoneNumbersResource {
   }
 
   async retrieve(id: string): Promise<PhoneNumberReadResponse> {
-    return this.http.request<PhoneNumberReadResponse>('GET', `/v1/phone-numbers/${id}`);
+    return this.http.request<PhoneNumberReadResponse>(
+      'GET',
+      `/v1/phone-numbers/${encodeURIComponent(id)}`,
+    );
   }
 
+  /**
+   * Sandbox: 202 with a simulated number. Production rents nothing: the request
+   * creates a rental order and rejects with `TyxterApiError` 409
+   * `phone_number_rental_approval_required`, whose `rentalOrder` holds the
+   * order's `id`, `approval_url` and `expires_at`. Hand `approval_url` to an
+   * organization owner or admin, then poll `retrieveOrder(rentalOrder.id)`; do
+   * not also call `createOrder`. Replaying the `idempotencyKey` of that request
+   * rejects with the same 409 for the same order; a key first used before
+   * production provision began creating orders resolves with its stored 202.
+   */
   async provision(
     input: ProvisionPhoneNumberRequest,
     options: { idempotencyKey?: string } = {},
@@ -37,6 +52,35 @@ export class PhoneNumbersResource {
       '/v1/phone-numbers/provision',
       input,
       headers,
+    );
+  }
+
+  /**
+   * 201 — asks to rent one Tyxter-provisioned number. In production the order
+   * awaits an owner or admin at its `approval_url` and nothing is charged until
+   * they approve; in sandbox it is approved on creation. A replayed
+   * `idempotencyKey` returns the order as it was created: call `retrieveOrder`
+   * for its current status.
+   */
+  async createOrder(
+    input: CreatePhoneNumberOrderRequest,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<PhoneNumberOrderResponse> {
+    const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+    return this.http.request<PhoneNumberOrderResponse>(
+      'POST',
+      '/v1/phone-numbers/orders',
+      input,
+      headers,
+    );
+  }
+
+  /** Reads a rental order with its current status; an unknown id is 404 phone_number_order_not_found. */
+  async retrieveOrder(orderId: string): Promise<PhoneNumberOrderResponse> {
+    return this.http.request<PhoneNumberOrderResponse>(
+      'GET',
+      `/v1/phone-numbers/orders/${encodeURIComponent(orderId)}`,
     );
   }
 
@@ -72,21 +116,28 @@ export class PhoneNumbersResource {
   ): Promise<PhoneNumberResponse> {
     return this.http.request<PhoneNumberResponse>(
       'POST',
-      `/v1/phone-numbers/${id}/salvy/complete-registration`,
+      `/v1/phone-numbers/${encodeURIComponent(id)}/salvy/complete-registration`,
       input,
       { 'Idempotency-Key': idempotencyKey },
     );
   }
 
+  /**
+   * Flips the number to `disconnected`. Disconnecting does not end a rental: a Tyxter-rented
+   * number keeps billing until `release`.
+   */
   async disconnect(id: string): Promise<PhoneNumberResponse> {
-    return this.http.request<PhoneNumberResponse>('DELETE', `/v1/phone-numbers/${id}`);
+    return this.http.request<PhoneNumberResponse>(
+      'DELETE',
+      `/v1/phone-numbers/${encodeURIComponent(id)}`,
+    );
   }
 
   /** Ends optional customer-Salvy management and keeps this same BYON phone. */
   async convertToByon(id: string, idempotencyKey: string): Promise<PhoneNumberResponse> {
     return this.http.request<PhoneNumberResponse>(
       'POST',
-      `/v1/phone-numbers/${id}/convert-to-byon`,
+      `/v1/phone-numbers/${encodeURIComponent(id)}/convert-to-byon`,
       {},
       { 'Idempotency-Key': idempotencyKey },
     );
@@ -101,7 +152,7 @@ export class PhoneNumbersResource {
     if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
     return this.http.request<PhoneNumberResponse>(
       'POST',
-      `/v1/phone-numbers/${id}/release`,
+      `/v1/phone-numbers/${encodeURIComponent(id)}/release`,
       undefined,
       headers,
     );
@@ -117,7 +168,7 @@ export class PhoneNumbersResource {
     if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
     return this.http.request<PhoneNumberResponse>(
       'POST',
-      `/v1/phone-numbers/${id}/transfer`,
+      `/v1/phone-numbers/${encodeURIComponent(id)}/transfer`,
       input,
       headers,
     );

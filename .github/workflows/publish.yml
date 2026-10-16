@@ -1,0 +1,82 @@
+name: Publish tyxter
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to publish or verify (v0.11.0)'
+        required: true
+        type: string
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.11.1'
+          registry-url: https://registry.npmjs.org
+      - name: Setup package tools
+        run: npm install -g pnpm@11.20.0 npm@^11.10.0
+      - name: Admit immutable exported release
+        id: release
+        run: node release.mjs prepare
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build && pnpm typecheck && pnpm test
+      - name: Check the packed package in an isolated consumer
+        run: |
+          set -euo pipefail
+          pnpm pack --out "$RUNNER_TEMP/tyxter.tgz"
+          consumer="$RUNNER_TEMP/tyxter-consumer"
+          mkdir "$consumer"
+          cp smoke.mjs "$consumer/smoke.mjs"
+          printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
+          cd "$consumer"
+          pnpm add --ignore-scripts "$RUNNER_TEMP/tyxter.tgz"
+          node smoke.mjs
+      - name: Retain the checked release tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: tyxter-${{ steps.release.outputs.version }}
+          path: ${{ runner.temp }}/tyxter.tgz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish through npm Trusted Publishing
+        if: steps.release.outputs.state == 'unpublished'
+        env:
+          NPM_TAG: ${{ steps.release.outputs.npm_tag }}
+        run: npm publish "$RUNNER_TEMP/tyxter.tgz" --access public --tag "$NPM_TAG" --provenance
+      - name: Verify the registry package
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          git restore package.json
+          node release.mjs published
+          consumer="$RUNNER_TEMP/tyxter-registry-consumer"
+          mkdir "$consumer"
+          cp smoke.mjs "$consumer/smoke.mjs"
+          printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
+          cd "$consumer"
+          pnpm add --ignore-scripts "tyxter@$RELEASE_VERSION"
+          node smoke.mjs

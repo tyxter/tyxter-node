@@ -1,17 +1,19 @@
 {
-  "name": "@tyxter/sdk-js",
-  "version": "0.9.0",
+  "name": "tyxter",
+  "version": "0.11.0",
   "description": "Tyxter Messaging TypeScript/JavaScript SDK.",
   "license": "MIT",
   "type": "module",
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tyxter-dev/tyxter-node.git"
+    "url": "git+https://github.com/tyxter/tyxter-node.git"
   },
-  "homepage": "https://github.com/tyxter-dev/tyxter-node",
+  "homepage": "https://github.com/tyxter/tyxter-node",
   "bugs": {
-    "url": "https://github.com/tyxter-dev/tyxter-node/issues"
+    "url": "https://github.com/tyxter/tyxter-node/issues"
   },
   "engines": {
     "node": ">=22.12.0"

@@ -1,20 +1,21 @@
 # Contributing
 
-This repository is a generated, one-way source mirror of released
-`@tyxter/sdk-js` versions. Canonical implementation and npm publishing remain in
-the development monorepo. Direct edits to generated files may be replaced by a
-subsequent export.
+Open a pull request here for SDK fixes, tests or examples. Run `pnpm install`,
+`pnpm build`, `pnpm typecheck` and `pnpm test` before submitting it. Public CI
+runs portable tests and checks the packed package. Use
+[issues](https://github.com/tyxter/tyxter-node/issues) for bugs and proposals;
+include the SDK/Node versions, a minimal reproduction and expected/observed results.
 
-Use [public issues](https://github.com/tyxter-dev/tyxter-node/issues) for bugs,
-questions and proposed changes. Include the installed SDK version, Node.js
-version, a minimal reproduction, the expected behavior and the observed result.
-API failures are easier to investigate with their `error.code`, `request_id` or
-`trace_id` when available.
+The implementation is synchronized from the development monorepo, where private
+API contract checks also run. Maintainers carry an accepted PR into that source,
+preserve author attribution, run full checks, and export the resulting release
+back here. The public PR is closed with a link to the release containing the fix.
+Maintainers must not merge edits directly into generated main: the next export
+would overwrite them. Changes to generated build/release files must also be
+applied to the export templates in the development monorepo.
 
-Remove API keys, webhook secrets, phone numbers and customer payloads from public
-reports. Use fictional input and redacted logs. Do not post credentials in issues
-or pull requests.
+This repository builds and publishes `tyxter` through GitHub Actions. See [MIGRATION.md](./MIGRATION.md) when upgrading from `@tyxter/sdk-js`.
 
-The build, typecheck and portable-test commands are documented in README.md.
-The full workspace contract tests run in the canonical development repository.
-Maintainers carry accepted changes there and export a later published release.
+Remove API keys, webhook secrets, phone numbers and customer payloads from
+reports. Use fictional input and redacted logs. API failures are easier to
+investigate with their `error.code`, `request_id` or `trace_id` when available.

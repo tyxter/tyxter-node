@@ -66,6 +66,7 @@ describe('ProviderConnectionsResource', () => {
           reason: 'selection_required',
         },
         agentic_payments: {
+          platform_default: { configured: true, active: false, kyc: 'approved' },
           ready: false,
           status: 'missing',
           connection_id: null,
@@ -80,6 +81,11 @@ describe('ProviderConnectionsResource', () => {
     expect(calls[0]?.method).toBe('GET');
     expect(result.object).toBe('provider_connection_status');
     expect(result.channels.payments.active_mode).toBeNull();
+    expect(result.channels.agentic_payments.platform_default).toEqual({
+      configured: true,
+      active: false,
+      kyc: 'approved',
+    });
   });
 
   it('GETs Meta onboarding config through the nested meta helper', async () => {

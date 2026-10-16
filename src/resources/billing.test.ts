@@ -132,15 +132,39 @@ describe('BillingResource', () => {
     ]);
   });
 
-  it('lists management coverage through BillingResource.phoneManagement', async () => {
-    const { client, calls } = withCapture({
+  it('preserves management payment facts and the exact next debit through BillingResource.phoneManagement', async () => {
+    const body = {
       object: 'list',
-      data: [],
+      data: [
+        {
+          phone_number_id: 'pn_1',
+          coverage: {
+            state: 'prepaid',
+            covered_until: '2026-10-01T00:00:00Z',
+            next_charge_at: '2026-10-01T00:00:00Z',
+            next_charge_brl: '20.0000',
+          },
+          covered_until: '2026-10-01T00:00:00Z',
+          next_charge_at: '2026-10-01T00:00:00Z',
+          next_charge_brl: '20.0000',
+          current_month_payment_status: 'unpaid',
+          disable_at: '2026-09-30T12:00:00Z',
+          service_state: 'serving',
+        },
+      ],
       has_more: false,
       next_cursor: null,
-      summary: { retained_count: 0, monthly_total_brl: '0', next_charge_at: null },
-    });
-    await client.billing.phoneManagement.list({ limit: 10, starting_after: 'cur_management_1' });
+      summary: {
+        retained_count: 1,
+        monthly_total_brl: '40.0000',
+        next_charge_at: '2026-10-01T00:00:00Z',
+        next_charge_brl: '20.0000',
+      },
+    };
+    const { client, calls } = withCapture(body);
+    expect(
+      await client.billing.phoneManagement.list({ limit: 10, starting_after: 'cur_management_1' }),
+    ).toEqual(body);
     expect(calls[0]?.url).toBe(
       'http://test/v1/billing/phone-management?limit=10&starting_after=cur_management_1',
     );

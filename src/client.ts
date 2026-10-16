@@ -1,3 +1,4 @@
+import { sdkUserAgentHeaders } from './user-agent.js';
 import type { CreateMessageRequest, MessageResponse } from './contracts.js';
 import { parseApiError } from './api-error.js';
 import { AccountResource } from './resources/account.js';
@@ -163,6 +164,7 @@ export class HttpClient {
         method,
         headers: {
           'content-type': 'application/json',
+          ...sdkUserAgentHeaders(),
           authorization: `Bearer ${this.cfg.apiKey}`,
           ...headers,
         },
@@ -223,6 +225,7 @@ export class PublicHttpClient {
         method,
         headers: {
           'content-type': 'application/json',
+          ...sdkUserAgentHeaders(),
           ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,

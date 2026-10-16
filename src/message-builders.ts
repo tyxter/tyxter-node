@@ -1,5 +1,6 @@
 import type {
   CreateMessageRequest,
+  CreateWhatsAppMessageRequestBase,
   FlowMessagePayload,
   InteractiveMessagePayload,
   InstagramMediaMessagePayload,
@@ -14,6 +15,7 @@ export interface WhatsAppMessageBaseInput {
   from: string;
   to: string | StructuredPhoneInput;
   metadata?: JsonObject;
+  reply_to?: CreateWhatsAppMessageRequestBase['reply_to'];
 }
 
 export interface StructuredPhoneInput {
@@ -151,76 +153,84 @@ function addMetadata<T extends CreateMessageRequest>(
   return request;
 }
 
+function addWhatsAppOptions<T extends Extract<CreateMessageRequest, { channel: 'whatsapp' }>>(
+  request: T,
+  input: WhatsAppMessageBaseInput,
+): T {
+  if (input.reply_to !== undefined) request.reply_to = input.reply_to;
+  return addMetadata(request, input.metadata);
+}
+
 export const WhatsAppMessage = {
   text(input: WhatsAppTextMessageInput): WhatsAppTextRequest {
-    return addMetadata(
+    return addWhatsAppOptions(
       {
         channel: 'whatsapp',
         sender: { type: 'whatsapp_phone_number', id: input.from },
         recipient: whatsAppRecipient(input.to),
         message: { type: 'text', text: textPayload(input) },
       },
-      input.metadata,
+      input,
     );
   },
 
   media(input: WhatsAppMediaMessageInput): WhatsAppMediaRequest {
-    return addMetadata(
+    return addWhatsAppOptions(
       {
         channel: 'whatsapp',
         sender: { type: 'whatsapp_phone_number', id: input.from },
         recipient: whatsAppRecipient(input.to),
         message: { type: 'media', media: input.media },
       },
-      input.metadata,
+      input,
     );
   },
 
   audioFromText(input: WhatsAppTtsAudioMessageInput): WhatsAppMediaRequest {
-    return addMetadata(
+    return addWhatsAppOptions(
       {
         channel: 'whatsapp',
         sender: { type: 'whatsapp_phone_number', id: input.from },
         recipient: whatsAppRecipient(input.to),
         message: { type: 'media', media: { kind: 'audio', source: input.tts } },
       },
-      input.metadata,
+      input,
     );
   },
 
   template(input: WhatsAppTemplateMessageInput): WhatsAppTemplateRequest {
-    return addMetadata(
+    return addWhatsAppOptions(
       {
         channel: 'whatsapp',
         sender: { type: 'whatsapp_phone_number', id: input.from },
         recipient: whatsAppRecipient(input.to),
         message: { type: 'template', template: templatePayload(input) },
       },
-      input.metadata,
+      input,
     );
   },
 
   interactive(input: WhatsAppInteractiveMessageInput): WhatsAppInteractiveRequest {
-    return addMetadata(
+    return addWhatsAppOptions(
       {
         channel: 'whatsapp',
         sender: { type: 'whatsapp_phone_number', id: input.from },
         recipient: whatsAppRecipient(input.to),
         message: { type: 'interactive', interactive: input.interactive },
       },
-      input.metadata,
+      input,
     );
   },
 
   flow(input: WhatsAppFlowMessageInput): WhatsAppFlowRequest {
-    return addMetadata(
+    return addWhatsAppOptions(
       {
         channel: 'whatsapp',
         sender: { type: 'whatsapp_phone_number', id: input.from },
         recipient: whatsAppRecipient(input.to),
         message: { type: 'flow', flow: input.flow },
       },
-      input.metadata,
+      input,
     );
   },
 } as const;

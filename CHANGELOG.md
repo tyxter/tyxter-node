@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0
+
+- Publish the SDK as `tyxter` from `tyxter/tyxter-node`. Replace
+  `@tyxter/sdk-js` imports with `tyxter`, including `/webhook-verifier`.
+  The package rename preserves the existing API and signature scheme.
+- Keep existing scoped package versions installable; publish future releases
+  under `tyxter`. Public repository CI checks contributions and release packages.
+
 All notable changes to `@tyxter/sdk-js` are documented here. The format is based
 on Keep a Changelog, and versions follow semver — while the package is `0.x`,
 minor bumps may carry additive surface and patch bumps are fixes only.
@@ -11,6 +19,90 @@ Releases publish from a `sdk-js-v<version>` git tag via npm Trusted Publishing.
 A version bump alone publishes nothing.
 
 ## [Unreleased]
+
+### Added
+
+- Optional nullable `current_month_payment_status`, `service_state` and `disable_at`
+  on `billing.phoneManagement.list()` rows, plus `summary.next_charge_brl` for the
+  exact total due at `summary.next_charge_at`. Existing coverage fields retain their
+  meanings; charged `prepaid` coverage alone does not prove payment. Refs #1011.
+
+### Fixed
+
+- `phoneNumbers.list()` / `retrieve()` and every phone response: `salvy_management.state`,
+  `coverage`, `covered_until`, `next_charge_at`, `next_charge_brl` and `suspension_reason`
+  now report billing's live read of the number, the same values as
+  `billing.phoneManagement.list()`. They used to keep the values written at import, so a
+  number disabled for non-payment still read `enabled` with `plan` coverage. The shape is
+  unchanged; `suspension_reason` now carries `disabled_unpaid_month_end`,
+  `funding_required` or `not_serving`. Refs #1002.
+
+## [0.10.0] — 2026-10-14
+
+### Added
+
+- Phone number rental orders: `phoneNumbers.createOrder(input, { idempotencyKey })`
+  (`POST /v1/phone-numbers/orders`, scope `phone_numbers:write`) and
+  `phoneNumbers.retrieveOrder(orderId)` (`GET /v1/phone-numbers/orders/{order_id}`, scope
+  `phone_numbers:read`), with the `CreatePhoneNumberOrderRequest` and
+  `PhoneNumberOrderResponse` types. A production order's `preview` carries the activation
+  amount and month, then each later charge's month (`period_start`, `period_end`), earliest
+  charge instant (`charged_from`) and `amount_brl`. In production an order waits for an owner
+  or admin to approve it through its `approval_url`, and nothing is rented or charged before
+  then. In sandbox an order is approved when it is created and provisions a simulated number. A replay
+  of the same idempotency key returns the order as it was created; read the order for its
+  current status. Refs #1361.
+- Readonly `TyxterApiError.rentalOrder` and the exported
+  `PhoneNumberRentalApprovalRequiredDetails` type. On a
+  `409 phone_number_rental_approval_required` error, `rentalOrder` holds the order from
+  `error.details.order`: its `id`, the `approval_url` to hand to an organization owner or
+  admin, and its `expires_at`. It is `undefined` on every other error, and
+  `TyxterApiError.details` is unchanged. Refs #1361.
+
+### Changed
+
+- `renewal` on `phoneNumbers.list` and `phoneNumbers.retrieve` now reports renewal policy v2
+  facts for the number's current UTC month, in the same `PhoneRenewalSummary` shape:
+  - `state: 'upcoming'` means the month is paid, or the number was not charged for it;
+    `at_risk` means this month's rental charges left the organization's balance below zero,
+    this number was charged for the month, and the balance has not come back to zero or
+    above.
+  - `next_renewal_at` is the monthly charge at 00:05 UTC on the 1st; it stays on this month's
+    1st until this month's charge for the number is recorded, from November 2026, the first
+    month charged on its 1st.
+  - `release_cutoff_at` is when a free-plan number is released if the month is still unpaid.
+  - `automatic_release_enabled` is `true` on the free plan and `false` while a paid plan keeps
+    the numbers.
+  - `amount_brl` is this month's rental charge for the number, with four decimals, or `null`.
+  - The retired fields `cycle_id`, `renewal_warning_48h_at`, `renewal_warning_24h_at`,
+    `grace_selected_at`, `grace_ends_at`, `release_requested_at` and
+    `provider_evidence_observed_at` are always `null`.
+  - Renewal history from `billing.phoneRenewals` reports `renewal_warning_48h_at` and
+    `renewal_warning_24h_at` as `null`.
+
+  Refs #1401.
+
+- Automatic top-up `enabled`, read by `billing.autoTopup.retrieve()`, now changes without a
+  write of yours: a failed automatic top-up turns it `false`. `billing.paymentMethods.save` and
+  `billing.paymentMethods.setDefault` turn back on only a configuration a failure turned off,
+  pointed at that card; `billing.autoTopup.update` with `enabled: true` turns it on as well.
+  None of these charges immediately. Refs #1403.
+
+### Deprecated
+
+- `billing.phoneRenewals` (`list`, `retrieve`), `billing.listPhoneRenewals` and
+  `billing.retrievePhoneRenewal` (`GET /v1/billing/phone-renewals` and
+  `GET /v1/billing/phone-renewals/{cycle_id}`). They keep returning the renewal cycles recorded
+  by the retired prepaid design; no new cycle is recorded. Read the `renewal` field on phone
+  numbers instead. No removal date is set. Refs #1401.
+
+### Fixed
+
+- `phoneNumbers.retrieve`, `disconnect`, `release`, `transfer`, `convertToByon` and
+  `completeSalvyRegistration` URL-encode the phone id as one path segment, as
+  `retrieveOrder` already did. Tyxter phone ids contain no reserved characters, so requests
+  for real ids are unchanged; an id containing `/`, `?` or `#` no longer reaches a different
+  route. Refs #1401.
 
 ## [0.9.0] — 2026-10-06
 

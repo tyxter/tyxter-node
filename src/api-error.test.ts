@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { Tyxter } from './client.js';
 import { TyxterApiError } from './api-error.js';
+import type { TyxterErrorBody, TyxterErrorResponse } from './contracts.js';
 
 function withErrorResponse(status: number, body: unknown) {
   const fetchImpl = vi.fn(async () => {
@@ -17,6 +18,50 @@ function withErrorResponse(status: number, body: unknown) {
 }
 
 describe('TyxterApiError', () => {
+  it.each(['recipient_duplicate_message', 'recipient_frequency_capped'])(
+    'preserves %s and its retry timestamp',
+    async (code) => {
+      const details = {
+        next_allowed_at: '2026-09-09T12:00:00.000Z',
+        guard_reason: 'provider_retry_floor',
+      };
+      const client = withErrorResponse(400, {
+        error: {
+          type: 'validation_error',
+          code,
+          message: 'Recipient cooldown',
+          details,
+          feedback: { endpoint: '/v1/feedback', method: 'POST' },
+        },
+      });
+      await expect(client.messages.list()).rejects.toMatchObject({
+        status: 400,
+        code,
+        nextAllowedAt: details.next_allowed_at,
+        guardReason: details.guard_reason,
+        rawBody: { details },
+      });
+    },
+  );
+  it('keeps legacy listen-session access typed and safe for unrelated cooldown errors', () => {
+    const error = new TyxterApiError(400, {
+      type: 'validation_error',
+      code: 'recipient_duplicate_message',
+      message: 'Pending',
+      details: { next_allowed_at: null },
+    });
+    expectTypeOf(error.details?.active_session.id).toEqualTypeOf<string | undefined>();
+    expectTypeOf(error.body.details?.active_session.id).toEqualTypeOf<string | undefined>();
+    const body: TyxterErrorBody = error.body;
+    const response: TyxterErrorResponse = { error: body };
+    expectTypeOf(body.details?.active_session.id).toEqualTypeOf<string | undefined>();
+    expect(error.details?.active_session.id).toBeUndefined();
+    expect(error.body.details?.active_session.id).toBeUndefined();
+    expect(body.details?.active_session.id).toBeUndefined();
+    expect(response.error.details?.active_session.id).toBeUndefined();
+    expect(error.nextAllowedAt).toBeNull();
+    expect(error.rawBody.details).toEqual({ next_allowed_at: null });
+  });
   it('throws TyxterApiError with structured fields on Tyxter error response', async () => {
     const client = withErrorResponse(429, {
       error: {
@@ -74,7 +119,61 @@ describe('TyxterApiError', () => {
       const apiErr = err as TyxterApiError;
       expect(apiErr.details).toEqual(response.error.details);
       expect(apiErr.body).toEqual(response.error);
+      expect(apiErr.rawBody).toEqual(response.error);
+      expect(apiErr.body.details?.active_session.id).toBe('wls_123');
     }
+  });
+
+  it('exposes the rental order of an approval-required 409 and keeps the legacy views (#1361)', async () => {
+    const order = {
+      id: 'pno_1',
+      approval_url: 'https://app.tyxter.test/phone-number-orders/approve?order_id=pno_1',
+      expires_at: '2026-10-14T15:00:00.000Z',
+    };
+    const response = {
+      error: {
+        type: 'conflict',
+        code: 'phone_number_rental_approval_required',
+        message: 'An owner or admin must approve this rental.',
+        feedback: { endpoint: '/v1/feedback', method: 'POST' },
+        details: { order },
+      },
+    } as const;
+    const client = withErrorResponse(409, response);
+
+    const err = await client.messages.list().catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(TyxterApiError);
+    const apiErr = err as TyxterApiError;
+    expectTypeOf(apiErr.rentalOrder?.approval_url).toEqualTypeOf<string | undefined>();
+    expect(apiErr.rentalOrder).toEqual(order);
+    expect(apiErr.rawBody).toEqual(response.error);
+    expect(apiErr.body.feedback).toEqual({ endpoint: '/v1/feedback', method: 'POST' });
+    // The listen-session and cooldown views stay empty for this family.
+    expect(apiErr.details).toBeUndefined();
+    expect(apiErr.body).not.toHaveProperty('details');
+    expect(apiErr.nextAllowedAt).toBeUndefined();
+    expect(apiErr.guardReason).toBeUndefined();
+
+    // The view is tied to the code and the variant: the same shape under
+    // another code, the code without details, or another variant exposes nothing.
+    expect(
+      new TyxterApiError(409, { ...response.error, code: 'phone_number_order_expired' })
+        .rentalOrder,
+    ).toBeUndefined();
+    const { details: _details, ...withoutDetails } = response.error;
+    expect(new TyxterApiError(409, withoutDetails).rentalOrder).toBeUndefined();
+    expect(
+      new TyxterApiError(409, {
+        ...response.error,
+        details: {
+          active_session: {
+            id: 'wls_1',
+            expires_at: order.expires_at,
+            created_at: order.expires_at,
+          },
+        },
+      }).rentalOrder,
+    ).toBeUndefined();
   });
 
   it('preserves the suspended-phone refusal from POST /v1/messages for an SDK sender', async () => {

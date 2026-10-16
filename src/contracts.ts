@@ -9,9 +9,13 @@ export interface ListResponse<T> {
 }
 
 /**
- * Machine-readable pointer present only on unhandled
- * `internal_error` responses from public `/v1/*` routes. Additive and optional:
- * older SDKs ignore it, newer ones can surface "report this" affordances.
+ * Machine-readable pointer to the feedback endpoint, present on public `/v1/*`
+ * error responses the API marks as reportable. Many errors carry it, for
+ * example an unhandled `internal_error`, the payment-fee and
+ * merchant-cancellation refusals, and `phone_number_rental_approval_required`;
+ * this list is not complete. Treat the pointer's presence, not the error code,
+ * as the signal that a failure can be reported. Additive and optional: older
+ * SDKs ignore it, newer ones can surface "report this" affordances.
  */
 export interface ErrorFeedbackPointer {
   endpoint: string;
@@ -39,7 +43,20 @@ export interface WebhookListenSessionConflictDetails {
   };
 }
 
-export interface TyxterErrorBody {
+/**
+ * Bounded recovery metadata for `phone_number_rental_approval_required`: the
+ * production rental order the request created, the dashboard page where an
+ * organization owner or admin approves or declines it, and when it expires.
+ */
+export interface PhoneNumberRentalApprovalRequiredDetails {
+  order: {
+    id: string;
+    approval_url: string;
+    expires_at: string;
+  };
+}
+
+interface TyxterErrorBodyFields {
   type: TyxterErrorType;
   code: string;
   message: string;
@@ -50,8 +67,20 @@ export interface TyxterErrorBody {
   trace_id?: string;
   feedback?: ErrorFeedbackPointer;
   discovery?: ErrorDiscoveryPointer;
-  details?: WebhookListenSessionConflictDetails;
   [key: string]: unknown;
+}
+
+/** Existing SDK error-body view; listen-session recovery remains source-compatible. */
+export interface TyxterErrorBody extends TyxterErrorBodyFields {
+  details?: WebhookListenSessionConflictDetails;
+}
+
+/** Complete server response, including metadata added for recipient protection. */
+export interface TyxterWireErrorBody extends TyxterErrorBodyFields {
+  details?:
+    | WebhookListenSessionConflictDetails
+    | PhoneNumberRentalApprovalRequiredDetails
+    | { next_allowed_at: string | null; guard_reason?: string };
 }
 
 /**
@@ -86,6 +115,10 @@ export type TyxterErrorType = (typeof TYXTER_ERROR_TYPES)[number];
 
 export interface TyxterErrorResponse {
   error: TyxterErrorBody;
+}
+
+export interface TyxterWireErrorResponse {
+  error: TyxterWireErrorBody;
 }
 
 // --- Agent feedback intake (ADR-025) ---------------------------------------
@@ -339,6 +372,7 @@ interface OutboundMessageBase {
 }
 
 export interface CreateWhatsAppMessageRequestBase extends OutboundMessageBase {
+  reply_to?: { message_id: string };
   channel: 'whatsapp';
   sender: { type: 'whatsapp_phone_number'; id: string };
   recipient: WhatsAppRecipientIdentity;
@@ -357,7 +391,17 @@ export interface CreateWhatsAppChannelMessageRequestBase extends OutboundMessage
   recipient: { type: 'whatsapp_channel_audience'; id: 'followers' };
 }
 
+export interface ReactionMessagePayload {
+  /** Tyxter inbound WhatsApp message ID in this conversation. */
+  message_id: string;
+  /** One emoji; empty removes the reaction. */
+  emoji: string;
+}
+
 export type CreateMessageRequest =
+  | (CreateWhatsAppMessageRequestBase & {
+      message: { type: 'reaction'; reaction: ReactionMessagePayload };
+    })
   | (CreateWhatsAppMessageRequestBase & {
       message: { type: 'text'; text: TextMessagePayload };
     })
@@ -529,7 +573,14 @@ export interface InboundUnknownDescriptor {
   provider_type: string | null;
 }
 
+export interface MessageContext {
+  reply_to: { message_id: string | null; provider_message_id: string } | null;
+  forwarded: boolean;
+  frequently_forwarded: boolean;
+}
+
 export interface MessageDetailResponse extends MessageResponse {
+  context?: MessageContext | null;
   direction: string;
   channel: MessageChannel;
   type: string;
@@ -598,6 +649,8 @@ export interface MessageDetailResponse extends MessageResponse {
 }
 
 export interface ListMessagesQuery {
+  /** Exclusive ISO 8601 creation timestamp with timezone; keep fixed across pages. */
+  created_after?: string;
   limit?: number;
   starting_after?: string;
   status?: string;
@@ -758,6 +811,8 @@ export interface WebhookEndpointResponse {
   description: string | null;
   subscribed_events: string[];
   status: 'active' | 'disabled';
+  /** True after breaker recovery until the first successful delivery. */
+  probation?: boolean;
   // Endpoint health for the auto-disable circuit breaker (#276).
   // `disabled_reason` is `unhealthy_consecutive_failures` when the breaker
   // tripped, else null. Re-enable with PATCH status:active once the host recovers.
@@ -765,6 +820,7 @@ export interface WebhookEndpointResponse {
   disabled_detail: {
     last_status_code: number | null;
     failure_class: 'auth_rejected' | 'server_error' | 'unreachable' | 'timeout';
+    probation_retrip?: true;
   } | null;
   last_failure_at: string | null;
   last_success_at: string | null;
@@ -793,6 +849,7 @@ export interface WebhookDeliveryAttemptResponse {
   status: 'pending' | 'succeeded' | 'failed';
   attempt: number;
   status_code: number | null;
+  failure_class?: 'auth_rejected' | 'server_error' | 'unreachable' | 'timeout' | null;
   response_body_redacted?: string | null;
   error_message: string | null;
   next_retry_at?: string | null;
@@ -841,6 +898,14 @@ export interface MessageWebhookData {
   provider_message_id: string | null;
   metadata: unknown | null;
 }
+
+export interface MessageReactionReceivedWebhookData extends MessageWebhookData {
+  reaction: { emoji: string; removed: boolean; from: string | null; reacted_message_id: string };
+}
+export type MessageReactionReceivedWebhookEnvelope = WebhookEventEnvelope<
+  'message.reaction_received',
+  MessageReactionReceivedWebhookData
+>;
 
 /** Immutable typed webhook snapshots created before `profile_name` was added. */
 interface LegacyMessageWebhookData extends Omit<MessageWebhookData, 'sender'> {
@@ -1444,7 +1509,8 @@ export interface InboundSandboxMessageRequest {
    * the same `message.received` content as the real provider path — so those
    * branches are rehearsable with a sandbox key.
    */
-  type: 'text' | 'media' | 'interactive' | 'flow' | 'unsupported' | 'unknown';
+  type: 'text' | 'media' | 'interactive' | 'flow' | 'reaction' | 'unsupported' | 'unknown';
+  reaction?: ReactionMessagePayload;
   text?: { body: string };
   media?: MediaMessagePayload;
   interactive?: JsonObject;
@@ -1720,6 +1786,8 @@ export interface MessageBatchResponse {
    * per-message reason read `status_reason` on the batch's messages.
    */
   pacing: MessageBatchPacingResponse | null;
+  /** Included in failed_count; see failure export for each guard reason. */
+  recipient_guard_skipped_count?: number;
   enqueued_count: number;
   sent_count: number;
   failed_count: number;
@@ -1742,6 +1810,8 @@ export interface MessageBatchFailureExportResponse {
     status: string;
     error_code: string | null;
     error_message: string | null;
+    guard_reason?: string;
+    next_allowed_at?: string | null;
     created_at: string;
     updated_at: string;
   }>;
@@ -1958,11 +2028,20 @@ export interface PhoneManagementResponse {
   covered_until: string | null;
   next_charge_at: string | null;
   next_charge_brl: string | null;
+  current_month_payment_status?: 'paid' | 'unpaid' | 'not_charged' | null;
+  disable_at?: string | null;
+  service_state?:
+    | 'serving'
+    | 'disabled_unpaid_month_end'
+    | 'funding_required'
+    | 'not_serving'
+    | null;
 }
 export interface PhoneManagementSummary {
   retained_count: number;
   monthly_total_brl: string;
   next_charge_at: string | null;
+  next_charge_brl?: string | null;
 }
 export interface ListPhoneManagementQuery {
   limit?: number;
@@ -2612,7 +2691,7 @@ export interface MetaOnboardingConfigResponse {
     config_id: string;
     response_type: 'code';
     override_default_response_type: true;
-    extras: { version: 'v3'; sessionInfoVersion: '3' };
+    extras: { version: 'v4'; sessionInfoVersion: '3' };
   };
   completion_endpoint: '/v1/provider-connections/meta/oauth';
   manual_credentials_endpoint: '/v1/provider-connections/meta';
@@ -2742,6 +2821,14 @@ export interface PaymentsChannelReadiness {
   active_mode: PaymentsChannelReadinessMode | null;
   reason: string | null;
 }
+interface AgenticPlatformDefaultStatus {
+  configured: boolean;
+  active: boolean;
+  kyc: 'approved' | 'pending' | 'required' | null;
+}
+interface AgenticPaymentsChannelReadiness extends MessagingChannelReadiness {
+  platform_default?: AgenticPlatformDefaultStatus;
+}
 export interface ProviderConnectionStatusResponse {
   object: 'provider_connection_status';
   environment: EnvironmentKind;
@@ -2749,7 +2836,7 @@ export interface ProviderConnectionStatusResponse {
     whatsapp: MessagingChannelReadiness;
     instagram: MessagingChannelReadiness;
     payments: PaymentsChannelReadiness;
-    agentic_payments: MessagingChannelReadiness;
+    agentic_payments: AgenticPaymentsChannelReadiness;
   };
 }
 
@@ -2836,7 +2923,7 @@ export type ProviderCredentialSetupSessionResponse = ProviderCredentialSetupSess
       }
   );
 
-export type MetaSignupSessionStatus = 'pending' | 'processing' | 'completed' | 'expired';
+export type MetaSignupSessionStatus = 'pending' | 'processing' | 'completed' | 'expired' | 'failed';
 export interface CreateMetaSignupSessionRequest {
   return_url: string;
   end_customer_ref?: string;
@@ -2845,6 +2932,13 @@ export interface MetaSignupSessionResponse {
   id: string;
   object: 'meta_signup_session';
   status: MetaSignupSessionStatus;
+  /** #1204 terminal handoff failure; start a new session rather than exchanging a late code. */
+  error?: {
+    code: 'meta_signup_session_expired';
+    reason: 'meta_signup_callback_lost' | 'popup_no_return';
+    message: string;
+    feedback: { endpoint: '/v1/feedback'; method: 'POST' };
+  };
   url: string | null;
   return_url: string;
   end_customer_ref: string | null;
@@ -2946,6 +3040,24 @@ export interface CreateFlowRequest {
   flow_json: JsonObject;
 }
 export type FlowStatus = 'draft' | 'validated' | 'published' | 'archived';
+export type FlowRejectionCode =
+  | 'meta_account_integrity'
+  | 'meta_validation_errors'
+  | 'meta_permission_denied'
+  | 'provider_rejected'
+  | 'provider_not_configured';
+export interface FlowRejectionDetails {
+  provider_code: number | null;
+  provider_subcode: number | null;
+  diagnostics_status: 'not_requested' | 'available' | 'read_failed';
+  account_health: Array<{
+    entity_type: string | null;
+    error_code: number;
+    description: string | null;
+    remediation: string | null;
+  }>;
+  validation_errors: Array<{ message: string }>;
+}
 export interface FlowResponse {
   id: string;
   object: 'flow';
@@ -2956,6 +3068,8 @@ export interface FlowResponse {
   provider_flow_id: string | null;
   provider_missing_since: string | null;
   rejection_reason: string | null;
+  rejection_code?: FlowRejectionCode | null;
+  rejection_details?: FlowRejectionDetails | null;
   published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -3419,6 +3533,67 @@ export type TransferPhoneNumberRequest = {
   confirm_phone_number_id: string;
   reason?: string;
 };
+/** `POST /v1/phone-numbers/orders`: the provision body plus an optional `purpose` (max 500). */
+export type CreatePhoneNumberOrderRequest = {
+  ddd: string;
+  display_name?: string;
+  purpose?: string;
+};
+type PhoneNumberOrderStatus =
+  | 'awaiting_approval'
+  | 'approved'
+  | 'declined'
+  | 'expired'
+  | 'provisioning'
+  | 'fulfilled'
+  | 'failed';
+/** Why a declined or expired rental order ended. */
+type PhoneNumberOrderFailureCode =
+  | 'phone_number_order_declined'
+  | 'phone_number_order_expired'
+  | 'phone_number_order_terms_changed';
+/** One rental charge after activation: the UTC month it pays, its earliest instant and amount. */
+interface PhoneNumberOrderPreviewCharge {
+  period_start: string;
+  period_end: string;
+  /** The earliest instant the balance moves for this charge. */
+  charged_from: string;
+  amount_brl: string;
+}
+/** What the rental will charge, computed when the order was created; a sandbox order is free. */
+type PhoneNumberOrderPreview =
+  | { status: 'free' }
+  | {
+      status: 'forecast';
+      computed_at: string;
+      activation: { amount_brl: string; period_start: string; period_end: string };
+      charges: PhoneNumberOrderPreviewCharge[];
+    };
+/**
+ * A rental order. In production it awaits an owner or admin at `approval_url`;
+ * a sandbox order is approved on creation.
+ */
+export interface PhoneNumberOrderResponse {
+  object: 'phone_number_order';
+  id: string;
+  status: PhoneNumberOrderStatus;
+  project_id: string;
+  environment_id: string;
+  ddd: string;
+  display_name: string | null;
+  purpose: string | null;
+  preview: PhoneNumberOrderPreview;
+  terms_version: string;
+  /** Null unless the order awaits approval. */
+  approval_url: string | null;
+  expires_at: string;
+  /** The phone number the approval started; null before approval. */
+  phone_number_id: string | null;
+  failure: { code: PhoneNumberOrderFailureCode; message: string } | null;
+  created_at: string;
+  approved_at: string | null;
+  declined_at: string | null;
+}
 export type PhoneNumberSource = 'salvy' | 'byon';
 export type PhoneNumberStatus =
   | 'requested'
@@ -3466,14 +3641,25 @@ export interface PhoneNumberPendingNameReviewResponse {
   /** Same successful health-sweep freshness fact as `meta_health_synced_at`. */
   observed_at: string;
 }
+/**
+ * Management of a customer-owned Salvy number. Coverage, next charge and state are
+ * billing's live read, the same values `billing.phoneManagement.list()` returns for it.
+ */
 export interface SalvyPhoneManagementResponse {
   provider_connection_id: string;
   provider_number_id: string;
+  /** `suspended` while management is not serving the number; its sends then fail with `phone_service_suspended`. */
   state: 'enabled' | 'suspended';
   coverage: 'plan' | 'prepaid' | 'none';
   covered_until: string | null;
+  /** Null when no charge is scheduled, for example while the balance cannot cover the fee of a number that is not serving. */
   next_charge_at: string | null;
   next_charge_brl: string | null;
+  /**
+   * Null while enabled. While suspended: `disabled_unpaid_month_end` (a plan restores service,
+   * otherwise the next 1st charges it once the balance covers one fee), `funding_required` (top up
+   * at least one fee) or `not_serving`. Open vocabulary: treat an unfamiliar value as not serving.
+   */
   suspension_reason: string | null;
   provider_status: string | null;
   synced_at: string | null;

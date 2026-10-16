@@ -11,7 +11,7 @@ body:
     id: sdk-version
     attributes:
       label: SDK version
-      placeholder: '@tyxter/sdk-js 0.8.0'
+      placeholder: 'tyxter 0.8.0'
     validations:
       required: true
   - type: input
