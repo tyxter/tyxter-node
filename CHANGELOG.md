@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1
+
+- Release through the public repository's npm Trusted Publisher after the initial
+  package bootstrap. The SDK API is unchanged from 0.11.0.
+- Document npm's two-day deadline for activating a new publishing connection.
+
 ## 0.11.0
 
 - Publish the SDK as `tyxter` from `tyxter/tyxter-node`. Replace
