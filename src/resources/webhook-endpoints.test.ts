@@ -16,6 +16,8 @@ const endpointFixture: WebhookEndpointResponse = {
   description: null,
   subscribed_events: ['message.delivered'],
   status: 'active',
+  held_event_count: 0,
+  oldest_held_event_at: null,
   disabled_reason: null,
   disabled_detail: null,
   last_failure_at: null,
@@ -88,6 +90,8 @@ describe('WebhookEndpointsResource', () => {
     const disabledEndpoint: WebhookEndpointResponse = {
       ...endpointFixture,
       status: 'disabled',
+      held_event_count: 2,
+      oldest_held_event_at: '2026-10-01T10:00:00Z',
       disabled_reason: 'unhealthy_consecutive_failures',
       disabled_detail: { last_status_code: null, failure_class: 'timeout' },
     };
@@ -95,6 +99,8 @@ describe('WebhookEndpointsResource', () => {
     const endpoint = await client.webhookEndpoints.retrieve('whe_123');
     expect(calls[0]?.url).toBe('http://test/v1/webhook-endpoints/whe_123');
     expect(calls[0]?.method).toBe('GET');
+    expect(endpoint.held_event_count).toBe(2);
+    expect(endpoint.oldest_held_event_at).toBe('2026-10-01T10:00:00Z');
     expect(endpoint.disabled_detail).toEqual({ last_status_code: null, failure_class: 'timeout' });
   });
 

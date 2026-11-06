@@ -277,7 +277,7 @@ describe('TemplatesResource', () => {
 });
 
 describe('display-name advisory responses', () => {
-  it('passes warning objects through phone provision/connect and Meta registration with the retry key', async () => {
+  it('passes warning objects through phone provision/connect and Meta OAuth exchange with the retry key', async () => {
     const warnings = [
       {
         code: 'display_name_promotional_word',
@@ -299,12 +299,12 @@ describe('display-name advisory responses', () => {
     ).toEqual(warnings);
     expect(
       (
-        await client.providerConnections.registerMeta(
+        await client.providerConnections.exchangeMetaOAuthCode(
           {
             display_name: 'Clara Monteiro Oficial',
             waba_id: 'waba_1',
             phone_number_id: 'mpn_1',
-            access_token: 'synthetic-token',
+            code: 'synthetic-code',
           },
           'advice_3',
         )

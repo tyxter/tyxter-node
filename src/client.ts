@@ -65,7 +65,7 @@ export class Tyxter {
   readonly feedback: FeedbackResource;
   readonly fiscal: FiscalResource;
   readonly flows: FlowsResource;
-  /** WhatsApp Business groups (beta). */
+  /** WhatsApp Business groups. */
   readonly groups: GroupsResource;
   readonly llm: LLMResource;
   readonly media: MediaResource;

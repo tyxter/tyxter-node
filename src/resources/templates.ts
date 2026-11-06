@@ -108,11 +108,13 @@ export class TemplatesResource {
   async estimateCost(
     id: string,
     input: EstimateTemplateCostRequest = {},
+    options: TemplateMutationOptions = {},
   ): Promise<TemplateCostEstimateResponse> {
     return this.http.request<TemplateCostEstimateResponse>(
       'POST',
       `/v1/templates/${id}/estimate-cost`,
       input,
+      mutationHeaders(options),
     );
   }
 

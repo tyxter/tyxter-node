@@ -9,9 +9,7 @@ import type {
   ProviderConnectionResponse,
   ProviderConnectionStatusResponse,
   RegisterSalvyConnectionRequest,
-  RegisterMetaConnectionRequest,
   RotateSalvyConnectionRequest,
-  RotateProviderConnectionTokenRequest,
 } from '../contracts.js';
 import { toQs } from './internal.js';
 
@@ -23,8 +21,6 @@ export interface ListProviderConnectionsQuery {
 export class ProviderConnectionsResource {
   readonly meta = {
     onboarding: () => this.metaOnboarding(),
-    register: (body: RegisterMetaConnectionRequest, idempotencyKey?: string) =>
-      this.registerMeta(body, idempotencyKey),
     exchangeOAuth: (body: ExchangeMetaOAuthCodeRequest, idempotencyKey?: string) =>
       this.exchangeMetaOAuthCode(body, idempotencyKey),
     completeRegistration: (connectionId: string, idempotencyKey?: string) =>
@@ -66,18 +62,6 @@ export class ProviderConnectionsResource {
     return this.http.request<MetaOnboardingConfigResponse>(
       'GET',
       '/v1/provider-connections/meta/onboarding',
-    );
-  }
-
-  async registerMeta(
-    body: RegisterMetaConnectionRequest,
-    idempotencyKey?: string,
-  ): Promise<MetaConnectionMutationResponse> {
-    return this.http.request<MetaConnectionMutationResponse>(
-      'POST',
-      '/v1/provider-connections/meta',
-      body,
-      idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
     );
   }
 
@@ -129,6 +113,24 @@ export class ProviderConnectionsResource {
     );
   }
 
+  /**
+   * Accepts a Facebook JS SDK OAuth code and resolves with `202`: the
+   * connection with its `operation` (`kind: 'meta_oauth_exchange'`) `queued`.
+   * The single-use code is sealed; Tyxter sends it to Meta at most once, never
+   * twice, and completes Embedded Signup afterwards, outside this request.
+   * Sending the same code again while its exchange is queued resolves with
+   * that exchange's connection; a different code replaces it. Poll
+   * `retrieve(connection.id)` until `operation.state` is `succeeded` (the
+   * connection is `connected`) or `failed` (`operation.error_code` is the
+   * stable code, such as `meta_oauth_exchange_failed` for a rejected code or
+   * `meta_payment_method_required`; `meta_oauth_exchange_unavailable` means the
+   * exchange could not be completed and a new signup is needed), or `operation`
+   * is null (a credential write from an older API image replaced it). Refusals that
+   * need no Meta call still reject synchronously with `TyxterApiError`. Reusing
+   * the `idempotencyKey` resolves with the stored `202` body. The `202` carries
+   * display-name `warnings` only for a `display_name` the request supplied; the
+   * WhatsApp Business Account name read from Meta later gets none here.
+   */
   async exchangeMetaOAuthCode(
     body: ExchangeMetaOAuthCodeRequest,
     idempotencyKey?: string,
@@ -143,8 +145,22 @@ export class ProviderConnectionsResource {
 
   /**
    * Finishes a Meta WhatsApp connection left `pending` because signup stopped
-   * after the access token was already brokered. Re-runs the remaining provider
-   * steps from the stored credentials — no browser signup run, no request body.
+   * after the access token was already brokered — no browser signup run, no
+   * request body. Resolves with `202`: the still-`pending` connection with its
+   * `operation` (`kind: 'meta_registration_completion'`) `queued`; Tyxter re-runs
+   * the remaining provider steps from the stored credentials afterwards, outside
+   * this request. Poll `retrieve(connectionId)` until `operation.state` is
+   * `succeeded` (the connection is `connected`) or `failed` (`operation.error_code`
+   * is the stable code, such as `meta_payment_method_required`; the connection
+   * stays `pending` and can be completed again once the cause is fixed), or
+   * `operation.kind` changes (a newer credential operation replaced it), or
+   * `operation` is null (a credential write
+   * from an older API image replaced it). Calling it again while a completion is
+   * queued resolves with that one. Refusals that need no Meta call (an already
+   * connected connection, no stored credential, a sandbox environment, a policy
+   * suspension, missing app credentials) still reject synchronously with
+   * `TyxterApiError`. Reusing the `idempotencyKey` resolves with the stored
+   * `202` body.
    */
   async completeMetaRegistration(
     connectionId: string,
@@ -158,19 +174,11 @@ export class ProviderConnectionsResource {
     );
   }
 
-  async rotateToken(
-    connectionId: string,
-    body: RotateProviderConnectionTokenRequest,
-    idempotencyKey?: string,
-  ): Promise<ProviderConnectionResponse> {
-    return this.http.request<ProviderConnectionResponse>(
-      'POST',
-      `/v1/provider-connections/${connectionId}/rotate`,
-      body,
-      idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
-    );
-  }
-
+  /**
+   * Reads one connection, including the `operation` of an asynchronous connect
+   * such as `exchangeMetaOAuthCode` or `completeMetaRegistration`; poll it until
+   * that operation is no longer `queued`.
+   */
   async retrieve(connectionId: string): Promise<ProviderConnectionResponse> {
     return this.http.request<ProviderConnectionResponse>(
       'GET',

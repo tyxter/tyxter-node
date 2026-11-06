@@ -109,6 +109,40 @@ describe('PhoneNumbersResource', () => {
     });
   });
 
+  it('requests diagnostics with an encoded id, strict input and optional key, then polls the stored answer', async () => {
+    const answer = {
+      object: 'meta_diagnostics',
+      status: 'not_checked',
+      check_pending: true,
+      feedback: null,
+    };
+    const { client, calls } = withCapture(answer);
+    await expect(
+      client.phoneNumbers.requestMetaDiagnostics(
+        'pn/1',
+        { sandbox_scenario: 'token_invalid' },
+        { idempotencyKey: 'diag-key' },
+      ),
+    ).resolves.toEqual(answer);
+    await client.phoneNumbers.requestMetaDiagnostics('pn/1');
+    await expect(client.phoneNumbers.getMetaDiagnostics('pn/1')).resolves.toEqual(answer);
+    expect(calls.map(({ url, method, body }) => ({ url, method, body }))).toEqual([
+      {
+        url: 'http://test/v1/phone-numbers/pn%2F1/meta-diagnostics',
+        method: 'POST',
+        body: '{"sandbox_scenario":"token_invalid"}',
+      },
+      { url: 'http://test/v1/phone-numbers/pn%2F1/meta-diagnostics', method: 'POST', body: '{}' },
+      {
+        url: 'http://test/v1/phone-numbers/pn%2F1/meta-diagnostics',
+        method: 'GET',
+        body: undefined,
+      },
+    ]);
+    expect(calls[0]?.headers['idempotency-key']).toBe('diag-key');
+    expect(calls[1]?.headers['idempotency-key']).toBeUndefined();
+  });
+
   it('connect POSTs /v1/phone-numbers/connect with idempotency-key', async () => {
     const { client, calls } = withCapture();
     await client.phoneNumbers.connect(

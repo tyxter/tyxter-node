@@ -31,8 +31,14 @@ export class ApiKeysResource {
     return this.http.request<ApiKeyResponse>('GET', `/v1/api-keys/${id}`);
   }
 
-  async rename(id: string, input: RenameApiKeyRequest): Promise<ApiKeyResponse> {
-    return this.http.request<ApiKeyResponse>('PATCH', `/v1/api-keys/${id}`, input);
+  async rename(
+    id: string,
+    input: RenameApiKeyRequest,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<ApiKeyResponse> {
+    const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+    return this.http.request<ApiKeyResponse>('PATCH', `/v1/api-keys/${id}`, input, headers);
   }
 
   async revoke(id: string): Promise<ApiKeyResponse> {

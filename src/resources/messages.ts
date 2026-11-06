@@ -20,7 +20,7 @@ type CreateMessageInput<TType extends MessageKind> = FlattenMessageInput<
   Extract<CreateMessageRequest, { message: { type: TType } }>
 >;
 export type CreateMessageOptions = { idempotencyKey?: string; traceId?: string };
-export type TypingIndicatorOptions = { traceId?: string };
+export type TypingIndicatorOptions = { idempotencyKey?: string; traceId?: string };
 /** Required because retry creates one bounded manual transcription generation. */
 export type RetryMessageMediaTranscriptionOptions = { idempotencyKey: string; traceId?: string };
 
@@ -103,9 +103,10 @@ export class MessagesResource {
   async requestTranscription(
     messageId: string,
     input: RequestMessageMediaTranscription = {},
-    options: { traceId?: string } = {},
+    options: { idempotencyKey?: string; traceId?: string } = {},
   ): Promise<MessageMediaTranscriptResponse> {
     const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
     if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
     return this.http.request<MessageMediaTranscriptResponse>(
       'POST',
@@ -174,15 +175,16 @@ export class MessagesResource {
    * fires, and there is no delivery status to poll — so the returned
    * acknowledgement is the only confirmation, and the call is never billed.
    *
-   * Takes no idempotency key: the call stores nothing, so a repeat is already
-   * indistinguishable from the first. Pass traceId to join the 202 request to
-   * the asynchronously dispatched provider attempt.
+   * Pass idempotencyKey to make a retry replay the first 202 without asking
+   * WhatsApp again; without one, every call is a new ask. Pass traceId to join
+   * the 202 request to the asynchronously dispatched provider attempt.
    */
   async typing(
     messageId: string,
     options: TypingIndicatorOptions = {},
   ): Promise<TypingIndicatorResponse> {
     const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
     if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
     return this.http.request<TypingIndicatorResponse>(
       'POST',

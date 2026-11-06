@@ -33,9 +33,12 @@ export class LLMResource {
   async updateRoute(
     input: UpdateLLMRouteRequest,
     query: LLMRouteTargetQuery = {},
+    options: { idempotencyKey?: string } = {},
   ): Promise<LLMRouteResponse> {
     const qs = toQs({ ...query });
-    return this.http.request<LLMRouteResponse>('PATCH', `/v1/llm-routes${qs}`, input);
+    const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+    return this.http.request<LLMRouteResponse>('PATCH', `/v1/llm-routes${qs}`, input, headers);
   }
 
   async deleteRoute(

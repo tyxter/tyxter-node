@@ -3,7 +3,7 @@ import type { GroupEligibilityResponse, GroupResponse, ListGroupsResponse } from
 import { toQs } from './internal.js';
 
 /**
- * WhatsApp Business groups (beta): business-owned groups on a Cloud API number,
+ * WhatsApp Business groups: business-owned groups on a Cloud API number,
  * created through Meta's Groups API. Never personal WhatsApp groups created in
  * the WhatsApp or WhatsApp Business app. What is offered today is listed on the
  * `/api-reference/groups` docs page.

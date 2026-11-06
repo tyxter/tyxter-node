@@ -37,9 +37,10 @@ export class SandboxTemplatesResource {
   async setStatus(
     templateId: string,
     input: SandboxTemplateStatusRequest,
-    options: { traceId?: string } = {},
+    options: { idempotencyKey?: string; traceId?: string } = {},
   ): Promise<TemplateResponse> {
     const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
     if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
     return this.http.request<TemplateResponse>(
       'POST',
@@ -71,7 +72,7 @@ export class SandboxPaymentsResource {
 }
 
 /**
- * WhatsApp Business groups in sandbox (beta). Not exported on its own: reach it
+ * WhatsApp Business groups in sandbox. Not exported on its own: reach it
  * as `client.sandbox.groups`.
  */
 class SandboxGroupsResource {

@@ -1,5 +1,6 @@
 import type {
   PhoneNumberRentalApprovalRequiredDetails,
+  ServiceWindowRequiredDetails,
   TyxterErrorBody,
   TyxterWireErrorBody,
   TyxterErrorType,
@@ -26,6 +27,8 @@ export class TyxterApiError extends Error {
    * its `expires_at`. Absent on every other error.
    */
   readonly rentalOrder?: PhoneNumberRentalApprovalRequiredDetails['order'];
+  /** Service-window evidence, when supplied on `service_window_required`. */
+  readonly serviceWindow?: ServiceWindowRequiredDetails;
   /** Existing recovery view: metadata from newer error families is in rawBody. */
   readonly body: TyxterErrorBody;
   /** Complete server body, preserved without dropping newer fields. */
@@ -52,6 +55,17 @@ export class TyxterApiError extends Error {
       body.details &&
       'order' in body.details
         ? body.details.order
+        : undefined;
+    this.serviceWindow =
+      body.code === 'service_window_required' &&
+      body.details &&
+      'reason' in body.details &&
+      'last_inbound_at' in body.details &&
+      (body.details.reason === 'no_inbound' ||
+        body.details.reason === 'window_expired' ||
+        body.details.reason === 'recipient_ambiguous') &&
+      (body.details.last_inbound_at === null || typeof body.details.last_inbound_at === 'string')
+        ? body.details
         : undefined;
     const { details: _details, ...fields } = body;
     this.body = this.details ? { ...fields, details: this.details } : fields;

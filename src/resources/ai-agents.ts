@@ -41,8 +41,17 @@ export class AIAgentsResource {
     return this.http.request<AIAgentResponse>('GET', `/v1/ai-agents/${id}`);
   }
 
-  async update(id: string, input: UpdateAIAgentRequest): Promise<AIAgentResponse> {
-    return this.http.request<AIAgentResponse>('PATCH', `/v1/ai-agents/${id}`, input);
+  async update(
+    id: string,
+    input: UpdateAIAgentRequest,
+    options: Pick<RequestOptions, 'idempotencyKey'> = {},
+  ): Promise<AIAgentResponse> {
+    return this.http.request<AIAgentResponse>(
+      'PATCH',
+      `/v1/ai-agents/${id}`,
+      input,
+      headersFor(options),
+    );
   }
 
   async delete(id: string): Promise<DeleteAIAgentResponse> {

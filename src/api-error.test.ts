@@ -18,6 +18,76 @@ function withErrorResponse(status: number, body: unknown) {
 }
 
 describe('TyxterApiError', () => {
+  it.each([
+    { reason: 'no_inbound', last_inbound_at: null },
+    { reason: 'window_expired', last_inbound_at: '2026-10-25T12:00:00.000-03:00' },
+    { reason: 'recipient_ambiguous', last_inbound_at: null },
+  ] as const)(
+    'exposes service-window evidence for $reason and keeps legacy views',
+    async (details) => {
+      const response = {
+        error: {
+          type: 'validation_error',
+          code: 'service_window_required',
+          message: 'An open customer-service window is required.',
+          param: 'message.type',
+          details,
+        },
+      };
+      const client = withErrorResponse(400, response);
+      const err = await client.messages.list().catch((caught: unknown) => caught);
+      expect(err).toBeInstanceOf(TyxterApiError);
+      if (!(err instanceof TyxterApiError)) throw err;
+      expect(err.serviceWindow).toEqual(details);
+      expect(err.rawBody).toEqual(response.error);
+      expect(err.body).toEqual({
+        type: 'validation_error',
+        code: 'service_window_required',
+        message: response.error.message,
+        param: 'message.type',
+      });
+      expect(err.details).toBeUndefined();
+      expect(err.guardReason).toBeUndefined();
+      expect(err.nextAllowedAt).toBeUndefined();
+      expect(err.rentalOrder).toBeUndefined();
+    },
+  );
+
+  it('omits the service-window view on other codes and absent or malformed evidence', async () => {
+    const error = {
+      type: 'validation_error',
+      code: 'service_window_required',
+      message: 'An open customer-service window is required.',
+    } as const;
+    for (const code of [
+      'recipient_duplicate_message',
+      'phone_number_rental_approval_required',
+      'future_error',
+    ]) {
+      const err = new TyxterApiError(400, {
+        ...error,
+        code,
+        details: { reason: 'no_inbound', last_inbound_at: null },
+      });
+      expect(err.serviceWindow, code).toBeUndefined();
+    }
+    for (const details of [
+      undefined,
+      { next_allowed_at: null },
+      { reason: 'no_inbound' },
+      { last_inbound_at: null },
+      { reason: 'unknown', last_inbound_at: null },
+      { reason: 'no_inbound', last_inbound_at: 0 },
+    ]) {
+      const client = withErrorResponse(400, { error: { ...error, details } });
+      const err = await client.messages.list().catch((caught: unknown) => caught);
+      expect(err).toBeInstanceOf(TyxterApiError);
+      if (!(err instanceof TyxterApiError)) throw err;
+      expect(err.serviceWindow).toBeUndefined();
+      expect(err.rawBody.details).toEqual(details);
+    }
+  });
+
   it.each(['recipient_duplicate_message', 'recipient_frequency_capped'])(
     'preserves %s and its retry timestamp',
     async (code) => {
@@ -261,6 +331,10 @@ describe('TyxterApiError', () => {
           type: 'payment_required',
           code: 'credit_balance_exhausted',
           message: 'Credit balance exhausted.',
+          details: {
+            top_up_url: 'https://app.example.test/p/project/billing?organization_id=org_1',
+            reachable_routes: [{ method: 'GET', path: '/v1/billing/balance' }],
+          },
           ...(retryable === undefined ? {} : { retryable }),
           request_id: 'req_789',
           trace_id: 'trc_abc',
@@ -277,6 +351,10 @@ describe('TyxterApiError', () => {
         expect(apiErr.type).toBe('payment_required');
         expect(apiErr.code).toBe('credit_balance_exhausted');
         expect(apiErr.retryable).toBe(retryable);
+        expect(apiErr.rawBody.details).toEqual({
+          top_up_url: 'https://app.example.test/p/project/billing?organization_id=org_1',
+          reachable_routes: [{ method: 'GET', path: '/v1/billing/balance' }],
+        });
         expect(apiErr.retryAfterMs).toBeUndefined();
       }
     },

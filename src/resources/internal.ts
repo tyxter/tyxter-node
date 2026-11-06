@@ -1,10 +1,5 @@
 type QueryValue =
-  | string
-  | number
-  | boolean
-  | readonly (string | number | boolean)[]
-  | null
-  | undefined;
+  string | number | boolean | readonly (string | number | boolean)[] | null | undefined;
 
 export function toQs(q: Record<string, QueryValue>): string {
   const entries = Object.entries(q)

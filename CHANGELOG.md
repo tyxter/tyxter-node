@@ -1,20 +1,6 @@
 # Changelog
 
-## 0.11.1
-
-- Release through the public repository's npm Trusted Publisher after the initial
-  package bootstrap. The SDK API is unchanged from 0.11.0.
-- Document npm's two-day deadline for activating a new publishing connection.
-
-## 0.11.0
-
-- Publish the SDK as `tyxter` from `tyxter/tyxter-node`. Replace
-  `@tyxter/sdk-js` imports with `tyxter`, including `/webhook-verifier`.
-  The package rename preserves the existing API and signature scheme.
-- Keep existing scoped package versions installable; publish future releases
-  under `tyxter`. Public repository CI checks contributions and release packages.
-
-All notable changes to `@tyxter/sdk-js` are documented here. The format is based
+All notable changes to `tyxter` (formerly `@tyxter/sdk-js`) are documented here. The format is based
 on Keep a Changelog, and versions follow semver — while the package is `0.x`,
 minor bumps may carry additive surface and patch bumps are fixes only.
 
@@ -26,12 +12,191 @@ A version bump alone publishes nothing.
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-11-06
+
+### Removed (breaking)
+
+- Removed `providerConnections.meta.register()`, `providerConnections.registerMeta()`
+  and `providerConnections.rotateToken()`, their `RegisterMetaConnectionRequest` and
+  `RotateProviderConnectionTokenRequest` types, and
+  `MetaOnboardingConfigResponse.manual_credentials_endpoint`. Connect a new Meta
+  account through Embedded Signup (`POST /v1/provider-connections/meta/oauth`,
+  `providerConnections.meta.exchangeOAuth()` / `exchangeMetaOAuthCode()`) or a hosted
+  `metaSignupSessions` session, and replace an existing connection's credential by
+  sending a fresh Embedded Signup code to `exchangeOAuth()`. Refs #1599.
+
+### Added
+
+- `phoneNumbers.requestMetaDiagnostics(id, input, { idempotencyKey })` and
+  `getMetaDiagnostics(id)`, with the `CreateMetaDiagnosticsCheckRequest`,
+  `MetaDiagnosticsSandboxScenario` and `MetaDiagnosticsResponse` types. Request a
+  check, then poll the stored worker answer. Both REST routes require
+  `phone_numbers:read` and answer during credit exhaustion. Answers include
+  `check_accepted`, `checked_trace_id` and the `connection_unavailable` capability
+  reason. Suspension checks distinguish policy suspension, re-onboarding and
+  unrecognized account markers. The sandbox offers 37 diagnostic scenarios, including
+  `meta_send_refused` and `message_quality_medium`. Refs #1277, #1770.
+- Diagnostics answers include live `display_name` and `account_review` checks.
+  Unapproved display-name statuses `PENDING_REVIEW`, `DECLINED`, `EXPIRED`, `NONE` and
+  `NON_EXISTS` are warnings and change no capability. Meta has returned `NON_EXISTS` in
+  production; it shares `display_name_missing` with `NONE`. Account review `PENDING`
+  and `DEFERRED` are warnings that leave `can_send` unchanged; Tyxter does not block
+  sends for them. `REJECTED` is a blocker that makes diagnostics `can_send: false` with
+  reason `meta_send_blocked`; Tyxter's send path is unchanged. Sandbox scenarios force
+  these check codes; the missing-name scenario uses `NONE`. An answer stored by an
+  earlier check may lack these checks until a new check completes. Refs #1770, #1787.
+- Diagnostics answer `can_use_flows: false` with reason `medium_message_quality` for
+  numbers with Meta quality rating YELLOW (medium), following Meta's high-quality
+  prerequisite for Flows. The `message_quality` check stays a warning and raises no
+  feedback pointer. Flows and send routes are unchanged. The `message_quality_medium`
+  sandbox scenario forces this result. An answer stored by an earlier check can still
+  show `true` until a new check completes. Refs #1770.
+- Diagnostics answers expose Meta's Official Business Account request state in
+  `phone.facts.official_business_account` when Meta returns an object. Group
+  capability uses `oba_status` first and the undocumented `is_official_business_account`
+  boolean as a fallback; unresolved OBA lists `phone.official_business_account.oba_status`
+  in `can_create_groups.missing`. An answer stored by an earlier check may omit the
+  object and list `phone.is_official_business_account` as missing until a new check
+  completes; both missing-fact values are accepted. The boolean fact remains available,
+  and the sandbox non-OBA refusal is unchanged. Refs #1770.
+- WhatsApp Business group messages: `whatsapp_group` on `MessageIdentity` and on the
+  WhatsApp `recipient` (`WhatsAppRecipientIdentity`, with the exported
+  `WhatsAppGroupRecipientIdentity` type), so `messages.create()` can send to an active
+  group from the phone number that hosts it. Participant replies arrive as
+  `group.message_received`, typed by `GroupMessageReceivedWebhookData` and
+  `GroupMessageReceivedWebhookEnvelope`. `sandbox.inboundMessages.create()` accepts an
+  optional `group_id` to simulate a participant reply in that group. Refs #1469.
+- Optional `idempotencyKey` on ten methods whose routes now accept `Idempotency-Key`:
+  `aiAgents.update()`, `apiKeys.rename()`, `automations.update()`,
+  `automations.cancelRun()`, `llm.updateRoute()`, `messages.requestTranscription()`,
+  `messages.typing()` (`TypingIndicatorOptions`), `sandbox.templates.setStatus()`,
+  `templates.estimateCost()` and `webhookEvents.createListenSession()`. Existing calls
+  are unchanged. A keyed `requestTranscription()` response, and its replay, carries
+  `text: null`; `retrieveTranscription()` returns the text. Refs #1191.
+- `CreditBalanceExhaustedDetails` on `TyxterWireErrorBody.details`: a
+  `402 credit_balance_exhausted` error carries `top_up_url` (the organization's billing
+  page) and `reachable_routes` (the `method` and `path` of each public route that still
+  answers while credit is exhausted) in `TyxterApiError.rawBody.details`. Status, code
+  and message are unchanged; the legacy `details` and `body` views keep their shape.
+  Refs #1239.
+- Optional `animated` on `InboundMessageMediaDescriptor` (`media` from
+  `messages.retrieve()` and `content.media` on `GroupMessageReceivedWebhookData`): for a
+  `sticker`, `true` when animated and `false` when static. It is omitted for other kinds
+  and when Meta sent no signal. Refs #1335.
+- `'syncing'` on `ProjectProfileMetaSyncResponse.status` (`profile.meta_sync` on
+  project responses): a requested WhatsApp profile sync is queued or running in a
+  Tyxter worker, and the other fields keep the last result. Refs #1537.
+- Optional `held_event_count` and nullable `oldest_held_event_at` on webhook endpoint
+  create, list, get, update, signing-secret rotation and delete responses. They report
+  the number of pending events currently held and the oldest held event's creation
+  time; current reads emit `0` and `null` when none are held. Refs #1601.
+- `ServiceWindowRequiredDetails` and `TyxterApiError.serviceWindow` for typed
+  `service_window_required` evidence when supplied by the server: `reason`
+  (`no_inbound`, `window_expired`, or `recipient_ambiguous`) and nullable
+  `last_inbound_at`. The complete response stays in `rawBody`; legacy error views
+  retain their shape. Refs #1366.
+- Optional nullable `operation` on `ProviderConnectionResponse` (`kind`, `state`,
+  `error_code`, `updated_at`), with the `ProviderConnectionOperation`,
+  `ProviderConnectionOperationKind` and `ProviderConnectionOperationErrorCode`
+  types. It reports the worker operation behind an asynchronous connect; poll
+  `providerConnections.retrieve()` until `state` is `succeeded` or `failed`.
+  `ProviderConnectionOperationKind` is `meta_oauth_exchange` (queued by
+  `exchangeMetaOAuthCode()`, including a hosted Embedded Signup completion),
+  `meta_registration_completion` (queued by `completeMetaRegistration()`, also
+  `meta.completeRegistration()`), `iniciador_agentic_registration` (an Iniciador
+  agentic payments registration made in the dashboard, reported by `list()` and
+  `retrieve()`), `meta_registration` (a Meta registration made internally) or
+  `meta_token_rotation` (legacy queued rotations only). On `failed`, `error_code` is a
+  `ProviderConnectionOperationErrorCode`: the stable code the same route answered
+  synchronously before its provider call moved to a worker, such as
+  `whatsapp_credentials_invalid`, `meta_oauth_exchange_failed`,
+  `meta_payment_method_required` or `agentic_provider_unavailable`. Refs #1537.
+
+### Changed
+
+- Release WhatsApp Business groups without the beta designation in SDK type
+  documentation. Eligibility, limits and API contracts are unchanged. Refs #1214.
+- From the next groups eligibility check, Meta's documented Official Business Account status
+  (`official_business_account.oba_status`) decides the OBA fact before the undocumented
+  `is_official_business_account` boolean. `APPROVED` counts as OBA; `NOT_STARTED`, `PENDING`
+  and `REJECTED` answer `not_eligible` with `not_official_business_account`. For otherwise
+  usable numbers, new `POST /v1/groups` requests then refuse with
+  `group_phone_number_not_eligible` where a missing boolean previously yielded `unknown`
+  and admitted creation when the other eligibility facts passed. A status that conflicts
+  with the boolean follows the status. The response shape and reasons are unchanged.
+  Refs #1770.
+- `providerConnections.exchangeMetaOAuthCode()`
+  (`POST /v1/provider-connections/meta/oauth`) now resolves with `202` and the
+  connection carrying a queued `operation` of kind `meta_oauth_exchange`, instead of
+  a `201` with a `connected` connection. Tyxter sends the single-use code to Meta
+  at most once, never twice, and completes Embedded Signup after the response; poll
+  `providerConnections.retrieve(id)` until `operation.state` is `succeeded` or
+  `failed`. Code-exchange and Embedded Signup refusals (`meta_oauth_exchange_failed`,
+  `meta_waba_missing`, `meta_payment_method_required`, `meta_identity_enforced` and
+  the other onboarding codes) no longer reject the promise: they arrive in
+  `operation.error_code`. Refusals that need no Meta call (invalid body, sandbox
+  key, missing app credentials, an ended signup run, policy suspension) still
+  reject. The same code sent again while its exchange is queued resolves with
+  that exchange's connection. Display-name `warnings` now come only for a
+  `display_name` the request supplied, not for the WhatsApp Business Account name
+  read from Meta. Refs #1537.
+- `providerConnections.completeMetaRegistration()`
+  (`POST /v1/provider-connections/{id}/meta/complete-registration`, also
+  `providerConnections.meta.completeRegistration()`) now resolves with `202` and
+  the still-`pending` connection carrying a queued `operation` of kind
+  `meta_registration_completion`, instead of a `200` with a `connected`
+  connection. Tyxter re-runs the remaining signup steps from the stored
+  credentials after the response; poll `providerConnections.retrieve(id)` until
+  `operation.state` is `succeeded` or `failed`. Onboarding and credential refusals
+  (`meta_waba_missing`, `meta_payment_method_required`,
+  `meta_phone_number_already_connected`, `meta_identity_enforced` and the other
+  onboarding codes) no longer reject the promise: they arrive in
+  `operation.error_code`, and the connection stays `pending`. Refusals that need
+  no Meta call (an already connected connection, no stored credential, sandbox
+  key, policy suspension, missing app credentials) still reject. A second call
+  while a completion is queued resolves with that queued one. The response
+  carries display-name `warnings` for a name the customer chose, and none for a
+  placeholder name that the worker replaces with the WhatsApp Business Account
+  name. Refs #1537.
+- `metaSignupSessions.retrieve()` (`GET /v1/meta-signup-sessions/{session_id}`)
+  can report `processing` for up to about 16 minutes past `expires_at`, instead
+  of about 10: a hosted completion claimed before `expires_at` now finishes in a
+  Tyxter worker, bounded by that worker's fifteen-minute limit. The shape is
+  unchanged. Refs #1537.
+- `metaSignupSessions.create()` now answers `meta_signup_session_pending` ahead of
+  `meta_signup_connection_exists` when both apply. A pending connection with no
+  credential and no queued operation no longer blocks create. Refs #1537.
+
+## [0.11.1] — 2026-10-16
+
+- Release through the public repository's npm Trusted Publisher after the initial
+  package bootstrap. The SDK API is unchanged from 0.11.0.
+- Document npm's two-day deadline for activating a new publishing connection.
+
+## [0.11.0] — 2026-10-16
+
+- Publish the SDK as `tyxter` from `tyxter/tyxter-node`. Replace
+  `@tyxter/sdk-js` imports with `tyxter`, including `/webhook-verifier`.
+  The package rename preserves the existing API and signature scheme.
+- Keep existing scoped package versions installable; publish future releases
+  under `tyxter`. Public repository CI checks contributions and release packages.
+
 ### Added
 
 - Optional nullable `current_month_payment_status`, `service_state` and `disable_at`
   on `billing.phoneManagement.list()` rows, plus `summary.next_charge_brl` for the
   exact total due at `summary.next_charge_at`. Existing coverage fields retain their
   meanings; charged `prepaid` coverage alone does not prove payment. Refs #1011.
+- Nullable `rejection_code` and `rejection_details` on `FlowResponse`, typed by the
+  exported `FlowRejectionCode` (`meta_account_integrity`, `meta_validation_errors`,
+  `meta_permission_denied`, `provider_rejected`, `provider_not_configured`) and
+  `FlowRejectionDetails` (provider code and subcode, `diagnostics_status`,
+  `account_health` and `validation_errors`). Branch on the stable code; never parse the
+  unchanged `rejection_reason`. Historical records have null diagnostics. Refs #996.
+- Optional `channels.agentic_payments.platform_default` on `providerConnections.status()`
+  (`configured`, `active`, `kyc`): managed app configuration, stored-row ownership and
+  production KYC eligibility. A disconnected slot can recover on first agentic use;
+  availability alone is not connected readiness. Refs #999.
 
 ### Fixed
 

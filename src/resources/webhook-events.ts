@@ -42,11 +42,15 @@ export class WebhookEventsResource {
 
   async createListenSession(
     input: CreateWebhookListenSessionRequest = {},
+    options: { idempotencyKey?: string } = {},
   ): Promise<WebhookListenSessionResponse> {
+    const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
     return this.http.request<WebhookListenSessionResponse>(
       'POST',
       '/v1/webhook-events/listen-sessions',
       input,
+      headers,
     );
   }
 

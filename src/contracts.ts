@@ -56,6 +56,12 @@ export interface PhoneNumberRentalApprovalRequiredDetails {
   };
 }
 
+/** Bounded evidence for a `service_window_required` refusal (#1366). */
+export interface ServiceWindowRequiredDetails {
+  reason: 'no_inbound' | 'window_expired' | 'recipient_ambiguous';
+  last_inbound_at: string | null;
+}
+
 interface TyxterErrorBodyFields {
   type: TyxterErrorType;
   code: string;
@@ -75,11 +81,18 @@ export interface TyxterErrorBody extends TyxterErrorBodyFields {
   details?: WebhookListenSessionConflictDetails;
 }
 
+export interface CreditBalanceExhaustedDetails {
+  top_up_url: string;
+  reachable_routes: { method: string; path: string }[];
+}
+
 /** Complete server response, including metadata added for recipient protection. */
 export interface TyxterWireErrorBody extends TyxterErrorBodyFields {
   details?:
+    | CreditBalanceExhaustedDetails
     | WebhookListenSessionConflictDetails
     | PhoneNumberRentalApprovalRequiredDetails
+    | ServiceWindowRequiredDetails
     | { next_allowed_at: string | null; guard_reason?: string };
 }
 
@@ -344,7 +357,8 @@ export type MessageIdentity =
   | { type: 'instagram_account'; id: string }
   | { type: 'instagram_user'; id: string }
   | { type: 'whatsapp_channel'; id: string }
-  | { type: 'whatsapp_channel_audience'; id: string };
+  | { type: 'whatsapp_channel_audience'; id: string }
+  | { type: 'whatsapp_group'; id: string };
 
 /**
  * Output-only fallback for a phone-less inbound WhatsApp sender. Meta supplied
@@ -363,9 +377,10 @@ export type StructuredPhoneE164Identity = {
   national_number: string;
 };
 
+export type WhatsAppGroupRecipientIdentity = { type: 'whatsapp_group'; id: string };
+
 export type WhatsAppRecipientIdentity =
-  | { type: 'phone_e164'; id: string }
-  | StructuredPhoneE164Identity;
+  WhatsAppGroupRecipientIdentity | { type: 'phone_e164'; id: string } | StructuredPhoneE164Identity;
 
 interface OutboundMessageBase {
   metadata?: JsonObject;
@@ -525,6 +540,8 @@ interface InboundMessageMediaBase {
   kind: 'image' | 'audio' | 'video' | 'document' | 'sticker';
   /** True when Meta identified this inbound audio attachment as a voice note. */
   voice?: boolean;
+  /** Sticker only: true means animated, false static; omitted when the signal is unknown. */
+  animated?: boolean;
   mime_type: string;
   byte_length: number;
   filename: string | null;
@@ -813,6 +830,10 @@ export interface WebhookEndpointResponse {
   status: 'active' | 'disabled';
   /** True after breaker recovery until the first successful delivery. */
   probation?: boolean;
+  /** Number of pending events currently held for this endpoint. */
+  held_event_count?: number;
+  /** Creation time of the oldest currently held event, or null when none are held. */
+  oldest_held_event_at?: string | null;
   // Endpoint health for the auto-disable circuit breaker (#276).
   // `disabled_reason` is `unhealthy_consecutive_failures` when the breaker
   // tripped, else null. Re-enable with PATCH status:active once the host recovers.
@@ -886,8 +907,7 @@ export interface WebhookEventEnvelope<TType extends string = string, TData = Jso
 }
 
 export type MessageMediaTranscriptionWebhookEventType =
-  | 'message.media_transcribed'
-  | 'message.media_transcription_failed';
+  'message.media_transcribed' | 'message.media_transcription_failed';
 
 export interface MessageWebhookData {
   message_id: string;
@@ -898,6 +918,25 @@ export interface MessageWebhookData {
   provider_message_id: string | null;
   metadata: unknown | null;
 }
+
+export interface GroupMessageReceivedWebhookData extends MessageWebhookData {
+  group_id: string;
+  phone_number_id: string;
+  recipient: { type: 'whatsapp_group'; id: string };
+  content?: {
+    type: string;
+    text?: { body: string };
+    media?: InboundMessageMediaDescriptor;
+    unsupported?: InboundUnsupportedDescriptor;
+    unknown?: InboundUnknownDescriptor;
+    interactive?: JsonObject;
+    context?: MessageContext;
+  };
+}
+export type GroupMessageReceivedWebhookEnvelope = WebhookEventEnvelope<
+  'group.message_received',
+  GroupMessageReceivedWebhookData
+>;
 
 export interface MessageReactionReceivedWebhookData extends MessageWebhookData {
   reaction: { emoji: string; removed: boolean; from: string | null; reacted_message_id: string };
@@ -961,8 +1000,7 @@ export type MessageMediaTranscriptionFailedWebhookEnvelope =
     >;
 
 export type MessageMediaTranscriptionWebhookEnvelope =
-  | MessageMediaTranscribedWebhookEnvelope
-  | MessageMediaTranscriptionFailedWebhookEnvelope;
+  MessageMediaTranscribedWebhookEnvelope | MessageMediaTranscriptionFailedWebhookEnvelope;
 
 /**
  * Additive non-enforcing Meta account-policy warning. `violation_type` is
@@ -1001,7 +1039,7 @@ export type ProviderConnectionDisableScheduledWebhookEnvelope = WebhookEventEnve
 >;
 
 /**
- * Data of the six WhatsApp Business group lifecycle webhook events (beta):
+ * Data of the six WhatsApp Business group lifecycle webhook events:
  * `group.created`, `group.create_failed`, `group.deleted`, `group.delete_failed`,
  * `group.invite_link_reset` and `group.invite_link_reset_failed`. `occurred_at`
  * is when Tyxter recorded the outcome. On the three `*_failed` events `failure`
@@ -1037,7 +1075,7 @@ export type GroupWebhookEnvelope = WebhookEventEnvelope<
 >;
 
 /**
- * Data of `group.participant_joined` / `group.participant_removed` (beta): the
+ * Data of `group.participant_joined` / `group.participant_removed`: the
  * join or removal as Tyxter recorded it, never the group's later state.
  * `participant.wa_id` is the participant's WhatsApp ID. `occurred_at` is Meta's
  * time in whole seconds (sandbox: the simulation time); the same participant,
@@ -1077,12 +1115,7 @@ export type PaymentWebhookEventType =
   | 'payment.cancelled';
 
 export type PaymentWebhookStatus =
-  | 'link_pending'
-  | 'link_generated'
-  | 'paid'
-  | 'failed'
-  | 'expired'
-  | 'cancelled';
+  'link_pending' | 'link_generated' | 'paid' | 'failed' | 'expired' | 'cancelled';
 
 /** Sanitized event-time snapshot shared by all merchant `payment.*` events. */
 export interface PaymentWebhookData {
@@ -1367,8 +1400,7 @@ export interface AgentApiKeyDeviceTokenApprovedResponse {
 }
 
 export type AgentApiKeyDeviceTokenResponse =
-  | AgentApiKeyDeviceTokenPendingResponse
-  | AgentApiKeyDeviceTokenApprovedResponse;
+  AgentApiKeyDeviceTokenPendingResponse | AgentApiKeyDeviceTokenApprovedResponse;
 
 export type RotateApiKeyResponse = CreateApiKeyResponse;
 export type ListApiKeysResponse = ListResponse<ApiKeyResponse>;
@@ -1452,7 +1484,8 @@ export type ProjectProfileVertical =
   | 'RESTAURANT';
 
 export interface ProjectProfileMetaSyncResponse {
-  status: 'not_synced' | 'synced' | 'failed';
+  /** `syncing`: a requested sync is queued or running; the other fields keep the last result. */
+  status: 'not_synced' | 'syncing' | 'synced' | 'failed';
   synced_at: string | null;
   phone_number_id: string | null;
   profile_picture_url: string | null;
@@ -1495,6 +1528,8 @@ export interface ListProjectsQuery {
 export type ListProjectsResponse = ListResponse<ProjectResponse>;
 
 export interface InboundSandboxMessageRequest {
+  /** Tyxter group id; to names its host phone and from the participant. */
+  group_id?: string;
   channel?: MessageChannel;
   from: string;
   to: string;
@@ -1551,10 +1586,7 @@ export interface SandboxPaymentStatusRequest {
 }
 
 export type SandboxLLMFailureKind =
-  | 'provider_down'
-  | 'auth_failed'
-  | 'timeout'
-  | 'cost_cap_reached';
+  'provider_down' | 'auth_failed' | 'timeout' | 'cost_cap_reached';
 
 export interface SandboxLLMFailureRequest {
   failure: SandboxLLMFailureKind;
@@ -1738,13 +1770,7 @@ export interface AudienceResponse {
 export type ListAudiencesResponse = ListResponse<AudienceResponse>;
 
 export type MessageBatchStatus =
-  | 'pending'
-  | 'enqueuing'
-  | 'sending'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'cancelled';
+  'pending' | 'enqueuing' | 'sending' | 'paused' | 'completed' | 'failed' | 'cancelled';
 /**
  * Accept-time forecast of how a batch will be paced against WhatsApp's daily
  * NEW-recipient allowance for the sending number. Both numbers are ESTIMATES:
@@ -1942,17 +1968,9 @@ export type PhoneRenewalStatus =
   | 'released'
   | 'cancelled';
 export type PhoneRenewalActionableState =
-  | 'upcoming'
-  | 'at_risk'
-  | 'funded'
-  | 'renewed'
-  | 'release_pending'
-  | 'released'
-  | 'cancelled';
+  'upcoming' | 'at_risk' | 'funded' | 'renewed' | 'release_pending' | 'released' | 'cancelled';
 export type PhoneRenewalRecommendedAction =
-  | 'none'
-  | 'add_credit_or_enable_auto_topup'
-  | 'monitor_release';
+  'none' | 'add_credit_or_enable_auto_topup' | 'monitor_release';
 export interface PhoneRenewalResponse {
   id: string;
   object: 'phone_renewal';
@@ -2031,11 +2049,7 @@ export interface PhoneManagementResponse {
   current_month_payment_status?: 'paid' | 'unpaid' | 'not_charged' | null;
   disable_at?: string | null;
   service_state?:
-    | 'serving'
-    | 'disabled_unpaid_month_end'
-    | 'funding_required'
-    | 'not_serving'
-    | null;
+    'serving' | 'disabled_unpaid_month_end' | 'funding_required' | 'not_serving' | null;
 }
 export interface PhoneManagementSummary {
   retained_count: number;
@@ -2083,12 +2097,7 @@ export interface InvoiceDownloadResponse {
 // Org-level legal service-tax documents. Reads never expose the certificate,
 // the signed DPS, stored event bodies, the tomador snapshot, or config snapshots.
 export type FiscalDocumentStatus =
-  | 'pending'
-  | 'authorized'
-  | 'rejected'
-  | 'blocked'
-  | 'canceled'
-  | 'substituted';
+  'pending' | 'authorized' | 'rejected' | 'blocked' | 'canceled' | 'substituted';
 export type FiscalSourceKind = 'consumption_period' | 'subscription_term';
 export interface FiscalDocumentResponse {
   id: string;
@@ -2567,11 +2576,7 @@ export interface ListAgenticPaymentsResponse {
 export type ProviderName = 'meta' | 'iniciador' | 'abacate_pay' | 'salvy';
 export type ProviderConnectionStatus = 'pending' | 'connected' | 'suspended' | 'disconnected';
 export type ProviderConnectionChannel =
-  | 'whatsapp'
-  | 'instagram'
-  | 'payments'
-  | 'agentic_payments'
-  | 'phone_numbers';
+  'whatsapp' | 'instagram' | 'payments' | 'agentic_payments' | 'phone_numbers';
 export type MetaConnectionChannel = 'whatsapp' | 'instagram';
 export type ProviderTokenSource = 'manual' | 'embedded_signup';
 export interface SalvyConnectionOperation {
@@ -2587,6 +2592,65 @@ export interface SalvyConnectionInfo {
   credential_hint: string | null;
   discovered_at: string | null;
   operation: SalvyConnectionOperation | null;
+}
+/**
+ * The worker operation behind an asynchronous connect, token rotation or
+ * complete-registration: a Meta Embedded Signup OAuth code exchange
+ * (`exchangeMetaOAuthCode`), a Meta complete-registration
+ * (`completeMetaRegistration`), a Meta registration made internally, a legacy
+ * Meta token rotation, or an Iniciador agentic registration made in the dashboard.
+ */
+export type ProviderConnectionOperationKind =
+  | 'meta_registration'
+  | 'meta_token_rotation'
+  | 'meta_oauth_exchange'
+  | 'meta_registration_completion'
+  | 'iniciador_agentic_registration';
+/**
+ * Why a provider-connection operation failed: the stable error code the same
+ * route answered synchronously before its provider call moved to a worker.
+ * `meta_validation_failed` also covers a registration, rotation or
+ * complete-registration the worker could not finish in time,
+ * `meta_oauth_exchange_unavailable` an OAuth code exchange, and
+ * `agentic_provider_unavailable` an agentic registration; a retry can succeed.
+ */
+export type ProviderConnectionOperationErrorCode =
+  | 'whatsapp_credentials_invalid'
+  | 'instagram_credentials_invalid'
+  | 'missing_whatsapp_scopes'
+  | 'meta_token_foreign_app'
+  | 'meta_phone_number_not_accessible'
+  | 'meta_instagram_page_not_accessible'
+  | 'meta_waba_phone_mismatch'
+  | 'meta_instagram_account_mismatch'
+  | 'meta_validation_failed'
+  | 'meta_identity_enforced'
+  | 'meta_phone_number_already_connected'
+  | 'meta_signup_connection_exists'
+  | 'provider_connection_policy_suspended'
+  | 'missing_meta_app_credentials'
+  | 'invalid_provider_connection_request'
+  | 'invalid_environment'
+  | 'meta_oauth_exchange_failed'
+  | 'meta_oauth_exchange_unavailable'
+  | 'meta_waba_missing'
+  | 'meta_phone_number_missing'
+  | 'meta_connection_reauthorization_required'
+  | 'meta_messaging_permission_missing'
+  | 'meta_payment_method_required'
+  | 'meta_phone_pin_mismatch'
+  | 'meta_phone_platform_unsupported'
+  | 'meta_phone_registration_forbidden'
+  | 'agentic_provider_unauthorized'
+  | 'agentic_provider_unavailable'
+  | 'unsafe_iniciador_agentic_api_base_url';
+export interface ProviderConnectionOperation {
+  kind: ProviderConnectionOperationKind;
+  /** `queued` until the worker finishes; poll `retrieve` until `succeeded` or `failed`. */
+  state: 'queued' | 'succeeded' | 'failed';
+  /** Set only when `state` is `failed`. */
+  error_code: ProviderConnectionOperationErrorCode | null;
+  updated_at: string;
 }
 export interface RegisterSalvyConnectionRequest {
   api_key: string;
@@ -2634,17 +2698,6 @@ export interface AgenticPaymentProviderCapabilities {
   hosted_payment_confirmation: boolean;
   polling: boolean;
 }
-export interface RegisterMetaConnectionRequest {
-  channel?: MetaConnectionChannel;
-  display_name: string;
-  waba_id?: string;
-  phone_number_id?: string;
-  ig_business_account_id?: string;
-  page_id?: string;
-  access_token: string;
-  token_source?: ProviderTokenSource;
-  token_expires_at?: string | null;
-}
 export interface ExchangeMetaOAuthCodeRequest {
   code: string;
   /**
@@ -2673,11 +2726,6 @@ export interface ExchangeMetaOAuthCodeRequest {
    */
   signup_session_id?: string;
 }
-export interface RotateProviderConnectionTokenRequest {
-  access_token: string;
-  token_source?: ProviderTokenSource;
-  token_expires_at?: string | null;
-}
 export interface MetaOnboardingConfigResponse {
   object: 'meta_onboarding_config';
   mode: 'embedded_signup';
@@ -2694,7 +2742,6 @@ export interface MetaOnboardingConfigResponse {
     extras: { version: 'v4'; sessionInfoVersion: '3' };
   };
   completion_endpoint: '/v1/provider-connections/meta/oauth';
-  manual_credentials_endpoint: '/v1/provider-connections/meta';
 }
 export interface ProviderConnectionRestriction {
   restriction_type: string;
@@ -2727,6 +2774,18 @@ export interface ProviderConnectionResponse {
   page_id: string | null;
   provider_account_id: string | null;
   salvy?: SalvyConnectionInfo | null;
+  /**
+   * The worker operation behind an asynchronous connect, token rotation or
+   * complete-registration. `exchangeMetaOAuthCode` and
+   * `completeMetaRegistration` answer with it `queued`; poll `retrieve` until
+   * it is `succeeded` (the connection is `connected`) or `failed` (`error_code`
+   * says why). Null when the connection never ran one, or when a later credential
+   * write replaced a queued one; a newer registration, code exchange (including a
+   * hosted Embedded Signup completion's), rotation or complete-registration
+   * replaces a queued one, so `kind` can change while you poll. Absent from older
+   * API images.
+   */
+  operation?: ProviderConnectionOperation | null;
   payment_receiver: PaymentReceiverProfile | null;
   payment_capabilities: PaymentProviderCapabilities | null;
   agentic_capabilities: AgenticPaymentProviderCapabilities | null;
@@ -2801,12 +2860,7 @@ export interface DeleteProviderConnectionResponse {
 }
 
 export type ProviderConnectionReadinessStatus =
-  | 'missing'
-  | 'connected'
-  | 'pending'
-  | 'suspended'
-  | 'disconnected'
-  | 'selection_required';
+  'missing' | 'connected' | 'pending' | 'suspended' | 'disconnected' | 'selection_required';
 export type PaymentsChannelReadinessMode = 'sandbox_default' | 'iniciador' | 'abacate_pay';
 export interface MessagingChannelReadiness {
   ready: boolean;
@@ -3077,7 +3131,7 @@ export interface FlowResponse {
 export type ListFlowsResponse = ListResponse<FlowResponse>;
 
 /**
- * WhatsApp Business groups (beta). Never personal WhatsApp groups. The status
+ * WhatsApp Business groups. Never personal WhatsApp groups. The status
  * and reason unions stay inline so the SDK exports one type per response.
  */
 export interface GroupEligibilityResponse {
@@ -3097,7 +3151,7 @@ export interface GroupEligibilityResponse {
 }
 
 /**
- * A WhatsApp Business group (beta). `status` is `pending` until Tyxter learns
+ * A WhatsApp Business group. `status` is `pending` until Tyxter learns
  * Meta's create outcome, or until Tyxter's worker finds it cannot send the
  * create (its phone number, eligibility answer or Meta connection rules it
  * out), which ends it `failed`; `provider_group_id` and `invite_link` stay `null`
@@ -3346,11 +3400,7 @@ export interface DeleteAIAgentResponse {
 
 export type AutomationStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type AutomationTriggerKind =
-  | 'manual'
-  | 'webhook'
-  | 'inbound_message'
-  | 'flow_completed'
-  | 'schedule';
+  'manual' | 'webhook' | 'inbound_message' | 'flow_completed' | 'schedule';
 export type AutomationNodeType =
   | 'manual.trigger'
   | 'webhook.trigger'
@@ -3366,21 +3416,9 @@ export type AutomationNodeType =
   | 'template.send'
   | 'webhook.emit';
 export type AutomationRunStatus =
-  | 'queued'
-  | 'running'
-  | 'waiting'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
-  | 'timed_out';
+  'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'timed_out';
 export type AutomationStepRunStatus =
-  | 'queued'
-  | 'running'
-  | 'waiting'
-  | 'skipped'
-  | 'completed'
-  | 'failed'
-  | 'cancelled';
+  'queued' | 'running' | 'waiting' | 'skipped' | 'completed' | 'failed' | 'cancelled';
 export interface AutomationGraphNode {
   id: string;
   type: AutomationNodeType;
@@ -3549,9 +3587,7 @@ type PhoneNumberOrderStatus =
   | 'failed';
 /** Why a declined or expired rental order ended. */
 type PhoneNumberOrderFailureCode =
-  | 'phone_number_order_declined'
-  | 'phone_number_order_expired'
-  | 'phone_number_order_terms_changed';
+  'phone_number_order_declined' | 'phone_number_order_expired' | 'phone_number_order_terms_changed';
 /** One rental charge after activation: the UTC month it pays, its earliest instant and amount. */
 interface PhoneNumberOrderPreviewCharge {
   period_start: string;
@@ -3773,12 +3809,7 @@ export type TemplateCategory = 'marketing' | 'utility' | 'authentication';
  */
 export type TemplateParameterFormat = 'POSITIONAL' | 'NAMED';
 export type TemplateStatus =
-  | 'draft'
-  | 'submitted'
-  | 'approved'
-  | 'rejected'
-  | 'paused'
-  | 'disabled';
+  'draft' | 'submitted' | 'approved' | 'rejected' | 'paused' | 'disabled';
 export type TemplateProviderQuality = 'green' | 'yellow' | 'red' | 'unknown';
 /**
  * Meta authoring component. Supported button types include standalone marketing
@@ -3904,3 +3935,242 @@ export type {
   CreditHardBlockLiftedWebhookEnvelope,
   CreditHardBlockEngagedWebhookEnvelope,
 } from './credit-webhook-contracts.js';
+
+/** Sandbox-only diagnostic simulation; production refuses sandbox_scenario. */
+export type MetaDiagnosticsSandboxScenario =
+  | 'not_cloud_api'
+  | 'whatsapp_business_app_number'
+  | 'not_official_business_account'
+  | 'missing_messaging_permission'
+  | 'business_not_verified'
+  | 'message_quality_medium'
+  | 'message_quality_low'
+  | 'meta_send_refused'
+  | 'meta_send_blocked'
+  | 'token_invalid'
+  | 'token_expired'
+  | 'token_scopes_missing'
+  | 'token_waba_access_missing'
+  | 'webhook_subscription_missing'
+  | 'health_errors'
+  | 'connection_suspended'
+  | 'connection_pending'
+  | 'connection_disconnected'
+  | 'connection_reonboarding_required'
+  | 'connection_reauthentication_required'
+  | 'stored_send_blocked'
+  | 'meta_payment_method_required'
+  | 'meta_waba_inactive'
+  | 'meta_messaging_permission_missing'
+  | 'connection_link_mismatch'
+  | 'registration_pin'
+  | 'credential_access'
+  | 'connection_access'
+  | 'automatic_registration_unavailable'
+  | 'registration_support_required'
+  | 'display_name_pending'
+  | 'display_name_declined'
+  | 'display_name_expired'
+  | 'display_name_missing'
+  | 'account_review_pending'
+  | 'account_review_deferred'
+  | 'account_review_rejected';
+export interface CreateMetaDiagnosticsCheckRequest {
+  sandbox_scenario?: MetaDiagnosticsSandboxScenario;
+}
+
+type MetaDiagnosticsSection<Facts> =
+  | { status: 'ok'; facts: Facts; missing_fields: string[] }
+  | {
+      status: 'read_failed';
+      failure: {
+        code:
+          | 'no_meta_connection'
+          | 'connection_requires_reconnect'
+          | 'meta_credentials_unreadable'
+          | 'meta_app_not_configured'
+          | 'no_meta_phone_number_id'
+          | 'graph_refused'
+          | 'graph_unavailable';
+        http_status?: number;
+        error_code?: number;
+        error_subcode?: number;
+        fbtrace_id?: string;
+      };
+    };
+
+type MetaDiagnosticsCapability = {
+  value: boolean | 'unknown';
+  reasons: (
+    | 'not_cloud_api'
+    | 'whatsapp_business_app_number'
+    | 'not_official_business_account'
+    | 'missing_messaging_permission'
+    | 'business_not_verified'
+    | 'low_message_quality'
+    | 'medium_message_quality'
+    | 'meta_send_blocked'
+    | 'token_invalid'
+    | 'connection_unavailable'
+    | 'cannot_send'
+  )[];
+  missing: (
+    | 'phone.platform_type'
+    | 'phone.is_on_biz_app'
+    | 'phone.is_official_business_account'
+    | 'phone.official_business_account.oba_status'
+    | 'phone.quality_rating'
+    | 'waba.business_verification_status'
+    | 'app.debug_token.is_valid'
+    | 'app.debug_token.has_whatsapp_business_messaging'
+    | 'app.debug_token.messaging_targets_waba'
+    | 'health_status.can_send_message'
+    | 'send_permission'
+  )[];
+};
+
+export interface MetaDiagnosticsResponse {
+  object: 'meta_diagnostics';
+  check_accepted: boolean | null;
+  checked_trace_id: string | null;
+  phone_number_id: string;
+  environment: 'sandbox' | 'production';
+  status: 'not_checked' | 'completed';
+  check_pending: boolean;
+  check_requested_at: string | null;
+  next_check_available_at: string | null;
+  checked_at: string | null;
+  trace_id: string | null;
+  feedback: { endpoint: string; method: 'POST' } | null;
+  phone: MetaDiagnosticsSection<{
+    platform_type?: string;
+    is_on_biz_app?: boolean;
+    is_official_business_account?: boolean;
+    official_business_account?: { oba_status?: string; status_message?: string };
+    status?: string;
+    account_mode?: string;
+    code_verification_status?: string;
+    name_status?: string;
+    quality_rating?: string;
+    messaging_limit_tier?: string;
+    throughput?: { level: string };
+  }> | null;
+  waba: MetaDiagnosticsSection<{
+    account_review_status?: string;
+    business_verification_status?: string;
+    ownership_type?: string;
+  }> | null;
+  app: {
+    debug_token: MetaDiagnosticsSection<{
+      is_valid?: boolean;
+      /** Unix seconds; 0 means never expires. */
+      expires_at?: number;
+      scopes?: string[];
+      granular_scopes?: { scope: string; target_ids?: string[] }[];
+      has_whatsapp_business_messaging?: boolean;
+      has_whatsapp_business_management?: boolean;
+      messaging_targets_waba?: boolean;
+      management_targets_waba?: boolean;
+    }> | null;
+    subscribed_apps: MetaDiagnosticsSection<{
+      tyxter_app_subscribed?: boolean;
+      other_app_ids?: string[];
+      override_callback_uri_present: boolean;
+    }> | null;
+  };
+  health_status: MetaDiagnosticsSection<{
+    can_send_message?: string;
+    entities?: {
+      [key: string]: unknown;
+      entity_type?: string;
+      id?: string;
+      can_send_message?: string;
+      errors?: {
+        [key: string]: unknown;
+        error_code?: number;
+        error_description?: string;
+        possible_solution?: string;
+      }[];
+    }[];
+  }> | null;
+  capabilities: {
+    can_send: MetaDiagnosticsCapability;
+    can_create_groups: MetaDiagnosticsCapability;
+    can_use_flows: MetaDiagnosticsCapability;
+  };
+  checks: {
+    key:
+      | 'token_valid'
+      | 'token_expiry'
+      | 'token_scopes'
+      | 'token_waba_access'
+      | 'webhook_subscription'
+      | 'webhook_other_apps'
+      | 'webhook_override'
+      | 'message_quality'
+      | 'display_name'
+      | 'account_review'
+      | 'send_permission'
+      | 'connection_status'
+      | 'connection_suspension'
+      | 'connection_token_expiry'
+      | 'connection_send_capability'
+      | 'phone_health_freshness'
+      | 'connection_link'
+      | 'recent_send_errors'
+      | 'last_inbound'
+      | 'name_registration'
+      | `health_${string}`;
+    source: 'live' | 'stored';
+    /** Blocks the capability or check named by key/code, not necessarily sending. */
+    verdict: 'ok' | 'warning' | 'blocker' | 'unknown';
+    code:
+      | 'ok'
+      | 'read_failed'
+      | 'missing_fact'
+      | 'token_invalid'
+      | 'token_expired'
+      | 'token_expiring'
+      | 'token_scopes_missing'
+      | 'token_waba_access_missing'
+      | 'webhook_subscription_missing'
+      | 'webhook_other_apps_present'
+      | 'webhook_override_present'
+      | 'health_errors'
+      | 'message_quality_medium'
+      | 'message_quality_low'
+      | 'display_name_pending'
+      | 'display_name_declined'
+      | 'display_name_expired'
+      | 'display_name_missing'
+      | 'account_review_pending'
+      | 'account_review_deferred'
+      | 'account_review_rejected'
+      | 'stored_fact_missing'
+      | 'stored_read_failed'
+      | 'connection_suspended'
+      | 'connection_pending'
+      | 'connection_disconnected'
+      | 'connection_policy_suspended'
+      | 'connection_reonboarding_required'
+      | 'connection_suspension_unrecognized'
+      | 'connection_reauthentication_required'
+      | 'stored_send_blocked'
+      | 'meta_send_refused'
+      | 'meta_payment_method_required'
+      | 'meta_waba_inactive'
+      | 'meta_messaging_permission_missing'
+      | 'phone_health_stale'
+      | 'connection_link_mismatch'
+      | 'recent_send_error'
+      | 'registration_pin'
+      | 'credential_access'
+      | 'connection_access'
+      | 'automatic_registration_unavailable'
+      | 'registration_support_required'
+      | 'registration_in_progress';
+    remediation: string | null;
+    /** Source timestamp; null when unavailable. */
+    observed_at: string | null;
+  }[];
+}

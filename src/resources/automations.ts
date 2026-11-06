@@ -51,8 +51,17 @@ export class AutomationsResource {
     return this.http.request<AutomationResponse>('GET', `/v1/automations/${id}`);
   }
 
-  async update(id: string, input: UpdateAutomationRequest): Promise<AutomationResponse> {
-    return this.http.request<AutomationResponse>('PATCH', `/v1/automations/${id}`, input);
+  async update(
+    id: string,
+    input: UpdateAutomationRequest,
+    options: Pick<RequestOptions, 'idempotencyKey'> = {},
+  ): Promise<AutomationResponse> {
+    return this.http.request<AutomationResponse>(
+      'PATCH',
+      `/v1/automations/${id}`,
+      input,
+      headersFor(options),
+    );
   }
 
   async delete(id: string): Promise<DeleteAutomationResponse> {
@@ -150,8 +159,16 @@ export class AutomationsResource {
     );
   }
 
-  async cancelRun(id: string): Promise<AutomationRunResponse> {
-    return this.http.request<AutomationRunResponse>('POST', `/v1/automation-runs/${id}/cancel`, {});
+  async cancelRun(
+    id: string,
+    options: Pick<RequestOptions, 'idempotencyKey'> = {},
+  ): Promise<AutomationRunResponse> {
+    return this.http.request<AutomationRunResponse>(
+      'POST',
+      `/v1/automation-runs/${id}/cancel`,
+      {},
+      headersFor(options),
+    );
   }
 
   async invokeWebhook(

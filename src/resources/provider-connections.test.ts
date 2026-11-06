@@ -9,7 +9,7 @@ type CapturedCall = {
   body?: string;
 };
 
-function withCapture(responseBody: unknown = {}) {
+function withCapture(responseBody: unknown = {}, status = 200) {
   const calls: CapturedCall[] = [];
   const fetchImpl = vi.fn(
     async (
@@ -23,7 +23,7 @@ function withCapture(responseBody: unknown = {}) {
         body: init.body,
       });
       return new Response(JSON.stringify(responseBody), {
-        status: 200,
+        status,
         headers: { 'content-type': 'application/json' },
       });
     },
@@ -100,49 +100,18 @@ describe('ProviderConnectionsResource', () => {
     expect(calls[0]?.method).toBe('GET');
   });
 
-  it('registers Meta credentials with optional idempotency key', async () => {
-    const { client, calls } = withCapture({ object: 'provider_connection', id: 'pc_1' });
-
-    await client.providerConnections.meta.register(
-      {
-        display_name: 'Acme WABA',
-        waba_id: 'waba_1',
-        phone_number_id: 'phone_1',
-        access_token: 'EAAB-token',
-      },
-      'idem_register',
-    );
-
-    expect(calls[0]?.url).toBe('http://test/v1/provider-connections/meta');
-    expect(calls[0]?.method).toBe('POST');
-    expect(calls[0]?.headers['Idempotency-Key']).toBe('idem_register');
-    expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({
-      display_name: 'Acme WABA',
-      waba_id: 'waba_1',
-      phone_number_id: 'phone_1',
-      access_token: 'EAAB-token',
-    });
-  });
-
-  it('exchanges Meta OAuth code and rotates tokens', async () => {
+  it('exchanges Meta OAuth code with an idempotency key', async () => {
     const { client, calls } = withCapture({ object: 'provider_connection', id: 'pc_1' });
 
     await client.providerConnections.meta.exchangeOAuth(
       { code: 'code_1', waba_id: 'waba_1', phone_number_id: 'phone_1' },
       'idem_oauth',
     );
-    await client.providerConnections.rotateToken(
-      'pc_1',
-      { access_token: 'EAAB-new-token' },
-      'idem_rotate',
-    );
 
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
       'POST http://test/v1/provider-connections/meta/oauth',
-      'POST http://test/v1/provider-connections/pc_1/rotate',
     ]);
     expect(calls[0]?.headers['Idempotency-Key']).toBe('idem_oauth');
-    expect(calls[1]?.headers['Idempotency-Key']).toBe('idem_rotate');
   });
 
   it('serializes a code-only Meta OAuth exchange without synthesizing a WABA', async () => {
@@ -195,12 +164,19 @@ describe('ProviderConnectionsResource', () => {
     expect(JSON.parse(calls[2]?.body ?? '{}')).toEqual({});
   });
 
-  it('completes a pending Meta registration without a request body', async () => {
-    const { client, calls } = withCapture({
+  it('queues the completion of a pending Meta registration without a request body', async () => {
+    const queued = {
       object: 'provider_connection',
       id: 'pc_1',
-      status: 'connected',
-    });
+      status: 'pending',
+      operation: {
+        kind: 'meta_registration_completion',
+        state: 'queued',
+        error_code: null,
+        updated_at: '2026-10-21T12:00:00.000Z',
+      },
+    };
+    const { client, calls } = withCapture(queued, 202);
 
     const result = await client.providerConnections.meta.completeRegistration(
       'pc_1',
@@ -215,7 +191,7 @@ describe('ProviderConnectionsResource', () => {
     // The credentials already live on the connection: sending a body would
     // advertise a payload the route does not accept.
     expect(calls[0]?.body).toBeUndefined();
-    expect(result).toMatchObject({ id: 'pc_1', status: 'connected' });
+    expect(result).toMatchObject(queued);
   });
 
   it('retrieves and deletes a connection by id (dashboardless lifecycle)', async () => {

@@ -1,6 +1,8 @@
 import type { PhoneNumberMutationResponse } from '../display-name-contracts.js';
 import type {
   ConnectPhoneNumberRequest,
+  CreateMetaDiagnosticsCheckRequest,
+  MetaDiagnosticsResponse,
   CompleteSalvyPhoneRegistrationRequest,
   CreatePhoneNumberOrderRequest,
   ImportSalvyPhoneNumberRequest,
@@ -28,6 +30,30 @@ export class PhoneNumbersResource {
     return this.http.request<PhoneNumberReadResponse>(
       'GET',
       `/v1/phone-numbers/${encodeURIComponent(id)}`,
+    );
+  }
+
+  /** 202 — request a worker check, then poll getMetaDiagnostics for the stored result. */
+  async requestMetaDiagnostics(
+    id: string,
+    input: CreateMetaDiagnosticsCheckRequest = {},
+    options: { idempotencyKey?: string } = {},
+  ): Promise<MetaDiagnosticsResponse> {
+    const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+    return this.http.request<MetaDiagnosticsResponse>(
+      'POST',
+      `/v1/phone-numbers/${encodeURIComponent(id)}/meta-diagnostics`,
+      input,
+      headers,
+    );
+  }
+
+  /** Reads the stored answer without requesting another provider read. */
+  async getMetaDiagnostics(id: string): Promise<MetaDiagnosticsResponse> {
+    return this.http.request<MetaDiagnosticsResponse>(
+      'GET',
+      `/v1/phone-numbers/${encodeURIComponent(id)}/meta-diagnostics`,
     );
   }
 
