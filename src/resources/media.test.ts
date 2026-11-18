@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { TyxterApiError } from '../api-error.js';
 import { Tyxter } from '../client.js';
 
 type CapturedCall = {
@@ -46,7 +47,9 @@ function uploadSession() {
   };
 }
 
-function withMediaCapture() {
+function withMediaCapture(
+  uploadResponse: () => Response = () => new Response('', { status: 200 }),
+) {
   const calls: CapturedCall[] = [];
   const fetchImpl = vi.fn(
     async (
@@ -68,7 +71,7 @@ function withMediaCapture() {
         return jsonResponse(uploadSession(), 201);
       }
       if (url === 'https://storage.example.test/upload/mda_123') {
-        return new Response('', { status: 200 });
+        return uploadResponse();
       }
       if (url === 'http://test/v1/media/uploads/mda_123/complete') {
         return jsonResponse(mediaAsset(), 200);
@@ -209,6 +212,56 @@ describe('MediaResource', () => {
       body: 'data',
     });
     expect(calls[1]?.headers).not.toHaveProperty('authorization');
+  });
+
+  it('surfaces a refused upload PUT as a TyxterApiError with its code (#1873)', async () => {
+    const { client, calls } = withMediaCapture(() =>
+      jsonResponse(
+        {
+          error: {
+            type: 'validation_error',
+            code: 'media_blob_too_large',
+            message: 'Uploaded bytes exceed the declared byte_length.',
+            param: 'content-length',
+          },
+        },
+        400,
+      ),
+    );
+
+    const failure = client.media.upload({
+      kind: 'image',
+      filename: 'promo.png',
+      mime_type: 'image/png',
+      byte_length: 2,
+      body: 'data',
+    });
+
+    await expect(failure).rejects.toBeInstanceOf(TyxterApiError);
+    await expect(failure).rejects.toMatchObject({
+      status: 400,
+      code: 'media_blob_too_large',
+      param: 'content-length',
+    });
+    expect(calls.map((call) => call.url)).not.toContain(
+      'http://test/v1/media/uploads/mda_123/complete',
+    );
+  });
+
+  it('keeps the status-only error when a refused upload has no error envelope', async () => {
+    const { client } = withMediaCapture(
+      () => new Response('<html>Bad Gateway</html>', { status: 502 }),
+    );
+
+    await expect(
+      client.media.upload({
+        kind: 'image',
+        filename: 'promo.png',
+        mime_type: 'image/png',
+        byte_length: 4,
+        body: 'data',
+      }),
+    ).rejects.toThrow('Media upload failed with HTTP 502.');
   });
 
   it('lists, deletes, and retrieves media storage usage', async () => {

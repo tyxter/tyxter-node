@@ -12,6 +12,80 @@ A version bump alone publishes nothing.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-11-18
+
+### Fixed
+
+- Provider-connection methods percent-encode connection IDs once in request paths,
+  preserving Salvy and Meta action suffixes and list query parameters. Refs #1002.
+- `verifyWebhookSignature` now returns `false` for a signature that contains a
+  non-ASCII character and has the same character count as the digest. It used
+  to throw a `RangeError`, so a crafted `Tyxter-Webhook-Signature` header could turn a
+  webhook handler's rejection into an unhandled error. Refs #1924.
+- `media.upload` now throws a `TyxterApiError` when the upload PUT is refused
+  with the standard error envelope, so callers can branch on `code`
+  (`media_blob_too_large`, `media_blob_content_type_mismatch`,
+  `media_blob_token_invalid`, `media_storage_not_configured`). It used to throw
+  a plain `Error` that kept only the HTTP status. `TyxterApiError` extends
+  `Error`, and a refusal without an envelope still throws the old
+  `Media upload failed with HTTP <status>.` message. The Python SDK is not
+  updated here. Refs #1873.
+
+### Added
+
+- Optional `WebhookEventEnvelope.source_event_id` matches the same source's listen
+  `payload.id` across endpoints and retries. Historical snapshots and endpoint probes
+  omit it; existing `id` remains the delivery identity. Refs #1919.
+
+- `InteractiveMessagePayload` gains the `cta_url` link-button arm, exported as
+  `InteractiveCtaUrlMessagePayload`: send it with `whatsapp.sendInteractive`
+  or `WhatsAppMessage.interactive`. It needs an open 24-hour customer-service
+  window, like every free-form WhatsApp message. Refs #1948.
+- Phone list/retrieve type optional nullable `meta_connection_link` with
+  `PhoneNumberMetaConnectionLinkResponse`. Live states are `linked`, `unlinked`,
+  `connected_elsewhere` and `none`; display candidates share connection-side
+  Meta-id and BYON/Salvy admission. Writes and stored replays omit it. Refs #1853.
+
+- Message reads and batch failure exports expose nullable `error_doc_url` for
+  registered failures and retained guard reasons. Refs #1748.
+
+- Optional `error.doc_url` on error wire types and `TyxterApiError.docUrl` expose
+  the server-supplied documentation link on recipient and sender marketing guard
+  refusals. Older responses leave the view undefined. Refs #1748.
+
+- `MetaPhoneNumberAlreadyConnectedDetails` and optional
+  `TyxterApiError.connectedPhoneHolder` expose the three same-organization holder
+  ids on `meta_phone_number_already_connected` when supplied. Cross-organization
+  and promoting-write race refusals omit details; async operation failures remain
+  code-only. The Python SDK is not updated here. Refs #1853.
+
+- `ProviderConnectionResponse.phone_number_link` and `ProviderConnectionPhoneNumberLink`
+  expose current same-organization phone linkage on connection list/retrieve reads:
+  linked, connected_elsewhere, unlinked, rented_elsewhere or missing, with the relevant
+  nullable ids. Writes/admission receipts and replays omit it; older APIs may omit it.
+  The Python SDK is released separately and is not updated here. Refs #1853.
+
+- `PhoneNumberMetaSendHealthResponse` and the required-nullable
+  `PhoneNumberResponse.meta_send_health` field expose Meta's observed send-health
+  evidence, including its provider explanation and observation time. Refs #1837.
+- `phoneNumbers.retrieveRentalContract(id)` reads the phone's rental approval record
+  and today's terms, including during credit exhaustion. Its typed
+  `PhoneRentalContractResponse` distinguishes recorded, unrecorded and not-applicable rentals.
+  Refs #1643.
+
+### Deprecated
+
+- `webhookEvents.createListenSession()`, `webhookEvents.disableListenSession()` and the
+  `listen_session_id` field of `ListenWebhookEventsQuery` and
+  `RetrieveListenWebhookEventQuery`. Production `webhookEvents.listen()` and
+  `webhookEvents.retrieveListenEvent()` no longer need a session: poll without one and send
+  `next_cursor` back as `cursor`, which continues across sessions or with none. A production
+  poll with no cursor, no session and no `start_at` now starts at the current tail; pass
+  `start_at: 'oldest'` to replay the retained window (about 30 days). The methods and the
+  field keep working; a session a production key passes is still validated, and sandbox keys
+  ignore it. No removal date is set.
+  Refs #1903.
+
 ## [0.12.0] — 2026-11-06
 
 ### Removed (breaking)

@@ -56,6 +56,13 @@ export interface PhoneNumberRentalApprovalRequiredDetails {
   };
 }
 
+/** Same-organization holder of an already-connected Meta phone (#1853). */
+export interface MetaPhoneNumberAlreadyConnectedDetails {
+  project_id: string;
+  environment_id: string;
+  provider_connection_id: string;
+}
+
 /** Bounded evidence for a `service_window_required` refusal (#1366). */
 export interface ServiceWindowRequiredDetails {
   reason: 'no_inbound' | 'window_expired' | 'recipient_ambiguous';
@@ -73,6 +80,7 @@ interface TyxterErrorBodyFields {
   trace_id?: string;
   feedback?: ErrorFeedbackPointer;
   discovery?: ErrorDiscoveryPointer;
+  doc_url?: string;
   [key: string]: unknown;
 }
 
@@ -92,6 +100,7 @@ export interface TyxterWireErrorBody extends TyxterErrorBodyFields {
     | CreditBalanceExhaustedDetails
     | WebhookListenSessionConflictDetails
     | PhoneNumberRentalApprovalRequiredDetails
+    | MetaPhoneNumberAlreadyConnectedDetails
     | ServiceWindowRequiredDetails
     | { next_allowed_at: string | null; guard_reason?: string };
 }
@@ -328,7 +337,31 @@ export type InteractiveMessagePayload =
           };
         };
       };
+    }
+  | InteractiveCtaUrlMessagePayload;
+
+/**
+ * A free-form WhatsApp call-to-action URL button. Like every non-template
+ * message it needs an open 24-hour customer-service window; otherwise the API
+ * refuses with `service_window_required`. The header is text-only.
+ */
+export interface InteractiveCtaUrlMessagePayload {
+  type: 'cta_url';
+  header?: { type: 'text'; text: string };
+  /** Up to 1024 characters. */
+  body: { text: string };
+  /** Up to 60 characters. */
+  footer?: { text: string };
+  action: {
+    name: 'cta_url';
+    parameters: {
+      /** Button label, up to 20 characters. */
+      display_text: string;
+      /** Absolute http or https URL the button opens. */
+      url: string;
     };
+  };
+}
 
 export interface FlowMessagePayload {
   type: 'flow';
@@ -640,6 +673,7 @@ export interface MessageDetailResponse extends MessageResponse {
   metadata: unknown;
   error_code: string | null;
   error_message: string | null;
+  error_doc_url: string | null;
   provider_error: MessageProviderError | null;
   updated_at: string;
   /**
@@ -901,11 +935,14 @@ export interface WebhookEventEnvelope<TType extends string = string, TData = Jso
   type: TType;
   created_at: string;
   occurred_at?: string;
+  /** Shared with listen payload.id; historical snapshots and endpoint probes omit it. Refs #1919. */
+  source_event_id?: string;
   environment: EnvironmentKind;
   trace_id: string;
   data: TData;
 }
 
+/** @public */
 export type MessageMediaTranscriptionWebhookEventType =
   'message.media_transcribed' | 'message.media_transcription_failed';
 
@@ -999,6 +1036,7 @@ export type MessageMediaTranscriptionFailedWebhookEnvelope =
       LegacyMessageMediaTranscriptionFailedWebhookData
     >;
 
+/** @public */
 export type MessageMediaTranscriptionWebhookEnvelope =
   MessageMediaTranscribedWebhookEnvelope | MessageMediaTranscriptionFailedWebhookEnvelope;
 
@@ -1105,6 +1143,7 @@ export type GroupParticipantWebhookEnvelope =
       }
     >;
 
+/** @public */
 export type PaymentWebhookEventType =
   | 'payment.created'
   | 'payment.approval_available'
@@ -1170,6 +1209,7 @@ export type PaymentLinkGeneratedWebhookEnvelope = WebhookEventEnvelope<
   PaymentLinkGeneratedWebhookData
 >;
 
+/** @public */
 export type TerminalPaymentWebhookStatus = Extract<
   PaymentWebhookStatus,
   'paid' | 'failed' | 'expired' | 'cancelled'
@@ -1259,11 +1299,21 @@ export interface ListenWebhookEventsQuery {
   event_types?: string | string[];
   wait_ms?: number;
   webhook_endpoint_id?: string;
+  /**
+   * @deprecated Production listen needs no session; send `next_cursor` back as `cursor` instead.
+   * A session a production key passes must belong to that key and be active, and caps the long
+   * poll at its `expires_at`. Sandbox keys ignore it.
+   */
   listen_session_id?: string;
 }
 
 export interface RetrieveListenWebhookEventQuery {
   webhook_endpoint_id?: string;
+  /**
+   * @deprecated Retrieval needs no session. A session a production key passes must belong to that
+   * key and be active; it does not limit which retained event can be retrieved. Sandbox keys ignore
+   * it.
+   */
   listen_session_id?: string;
 }
 
@@ -1836,6 +1886,7 @@ export interface MessageBatchFailureExportResponse {
     status: string;
     error_code: string | null;
     error_message: string | null;
+    error_doc_url: string | null;
     guard_reason?: string;
     next_allowed_at?: string | null;
     created_at: string;
@@ -2754,6 +2805,13 @@ export interface ProviderConnectionWabaSendCapability {
   send_block_codes: Array<141006 | 141008 | 141011>;
   observed_at: string;
 }
+export interface ProviderConnectionPhoneNumberLink {
+  state: 'linked' | 'unlinked' | 'rented_elsewhere' | 'connected_elsewhere' | 'missing';
+  phone_number_id: string | null;
+  project_id: string | null;
+  environment_id: string | null;
+  provider_connection_id: string | null;
+}
 export interface ProviderConnectionResponse {
   id: string;
   object: 'provider_connection';
@@ -2770,6 +2828,8 @@ export interface ProviderConnectionResponse {
    * when never resolved.
    */
   display_phone_number?: string | null;
+  /** Derived on list/retrieve reads; write/admission responses and replays omit it. */
+  phone_number_link?: ProviderConnectionPhoneNumberLink | null;
   ig_business_account_id: string | null;
   page_id: string | null;
   provider_account_id: string | null;
@@ -2905,6 +2965,7 @@ export type ProviderCredentialSetupTarget =
   | 'xai.tts'
   | 'openai.stt';
 export type ProviderCredentialSetupSessionStatus = 'pending' | 'completed' | 'denied' | 'expired';
+/** @public */
 export type ProviderCredentialSetupTtsProvider = 'openai' | 'elevenlabs' | 'xai';
 export type ProviderCredentialSetupSttProvider = 'openai';
 export interface CreateProviderCredentialSetupSessionRequest {
@@ -3630,6 +3691,17 @@ export interface PhoneNumberOrderResponse {
   approved_at: string | null;
   declined_at: string | null;
 }
+/** The approval record for a phone in its current scope; missing history is never fabricated. */
+export interface PhoneRentalContractResponse {
+  object: 'phone_rental_contract';
+  phone_number_id: string;
+  status: 'recorded' | 'unrecorded' | 'not_applicable';
+  not_applicable_reason: 'sandbox' | 'customer_owned' | null;
+  /** Today's version and docs page, not proof of the text accepted at approval. */
+  current_terms: { version: string; url: string } | null;
+  /** Non-null iff recorded. Preview is historical; project/environment retain the creation scope. */
+  order: PhoneNumberOrderResponse | null;
+}
 export type PhoneNumberSource = 'salvy' | 'byon';
 export type PhoneNumberStatus =
   | 'requested'
@@ -3669,6 +3741,18 @@ export interface PhoneNumberNameReviewResponse {
   decision: string;
   reason: string | null;
   reviewed_at: string;
+}
+export interface PhoneNumberMetaSendHealthResponse {
+  /** Open Meta value; known values AVAILABLE, LIMITED, BLOCKED. Null means not reported. */
+  can_send_message: string | null;
+  additional_info: string[];
+  errors: {
+    error_code: number | null;
+    error_description: string | null;
+    possible_solution: string | null;
+  }[];
+  /** Same observation as `meta_health_synced_at`. */
+  observed_at: string;
 }
 export interface PhoneNumberPendingNameReviewResponse {
   requested_name: string | null;
@@ -3718,6 +3802,14 @@ export interface PhoneNumberResponse {
   messaging_limit_tier: string | null;
   meta_throughput_tier: MetaThroughputTier | null;
   meta_quality_rating: string | null;
+  /**
+   * Null before observation, even on pre-change rows with an older health clock.
+   * A present block with null can_send_message means observed but not reported.
+   * Production is sweep-observed roughly every 6 hours; sandbox reports AVAILABLE.
+   * Meta's English text is verbatim within 500 UTF-16 units per string and 20 entries
+   * per list. Informational: Tyxter refuses no send because of this field.
+   */
+  meta_send_health: PhoneNumberMetaSendHealthResponse | null;
   /**
    * Current display name Meta verified for this number. Production values are
    * sweep-produced; sandbox uses its deterministic simulated health snapshot.
@@ -3784,7 +3876,15 @@ export interface PhoneNumberResponse {
   renewal?: PhoneRenewalSummary | null;
   recent_messages: PhoneNumberRecentMessageResponse[];
 }
+export interface PhoneNumberMetaConnectionLinkResponse {
+  state: 'linked' | 'unlinked' | 'connected_elsewhere' | 'none';
+  project_id: string | null;
+  environment_id: string | null;
+  provider_connection_id: string | null;
+}
 export interface PhoneNumberReadResponse extends PhoneNumberResponse {
+  /** Live relation; display matches require an admitted candidate with a Meta phone id. */
+  meta_connection_link?: PhoneNumberMetaConnectionLinkResponse | null;
   /** Current rental assessment; null only when rental policy is inapplicable. */
   renewal: PhoneRenewalSummary | null;
 }

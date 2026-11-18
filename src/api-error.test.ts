@@ -18,6 +18,61 @@ function withErrorResponse(status: number, body: unknown) {
 }
 
 describe('TyxterApiError', () => {
+  it.each([undefined, 'https://tyxter.com/docs/errors#guard-identical-content'])(
+    'preserves optional doc_url through the client and exposes docUrl (#1748): %s',
+    async (doc_url) => {
+      const body = {
+        type: 'validation_error' as const,
+        code: 'recipient_duplicate_message',
+        message: 'Tyxter recipient guard refused this send.',
+        ...(doc_url === undefined ? {} : { doc_url }),
+        details: { guard_reason: 'identical_content', next_allowed_at: null },
+      };
+      const error = await withErrorResponse(400, { error: body })
+        .messages.list()
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(TyxterApiError);
+      if (!(error instanceof TyxterApiError)) throw error;
+      expectTypeOf(error.docUrl).toEqualTypeOf<string | undefined>();
+      expectTypeOf(error.rawBody.doc_url).toEqualTypeOf<string | undefined>();
+      expectTypeOf(error.body.doc_url).toEqualTypeOf<string | undefined>();
+      expect(error.docUrl).toBe(doc_url);
+      expect(error.rawBody).toEqual(body);
+      expect(error.body.doc_url).toBe(doc_url);
+      expect(error.body).not.toHaveProperty('details');
+    },
+  );
+  it('exposes a connected phone holder only for its code and details variant (#1853)', async () => {
+    const holder = {
+      project_id: 'prj_holder',
+      environment_id: 'env_holder',
+      provider_connection_id: 'pc_holder',
+    };
+    const body = {
+      type: 'conflict' as const,
+      code: 'meta_phone_number_already_connected',
+      message: 'This Meta phone is connected elsewhere.',
+      param: 'phone_number_id',
+    };
+    const err = await withErrorResponse(409, { error: { ...body, details: holder } })
+      .providerConnections.list()
+      .catch((error: unknown) => error);
+    expect(err).toBeInstanceOf(TyxterApiError);
+    if (!(err instanceof TyxterApiError)) throw err;
+    expect(err.connectedPhoneHolder).toEqual(holder);
+    expect(err.rawBody.details).toEqual(holder);
+    expect(err.body).toEqual(body);
+    expect(err.details).toBeUndefined();
+    expect(new TyxterApiError(409, body).connectedPhoneHolder).toBeUndefined();
+    expect(
+      new TyxterApiError(409, { ...body, code: 'other_conflict', details: holder })
+        .connectedPhoneHolder,
+    ).toBeUndefined();
+    expect(
+      new TyxterApiError(409, { ...body, details: { next_allowed_at: null } }).connectedPhoneHolder,
+    ).toBeUndefined();
+  });
+
   it.each([
     { reason: 'no_inbound', last_inbound_at: null },
     { reason: 'window_expired', last_inbound_at: '2026-10-25T12:00:00.000-03:00' },

@@ -11,3 +11,13 @@ export function toQs(q: Record<string, QueryValue>): string {
     );
   return entries.length ? `?${new URLSearchParams(entries).toString()}` : '';
 }
+
+export function writeHeaders(options: {
+  idempotencyKey?: string;
+  traceId?: string;
+}): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+  if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
+  return headers;
+}

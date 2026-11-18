@@ -50,6 +50,16 @@ describe('verifyWebhookSignature', () => {
     ).toBe(false);
   });
 
+  it('rejects a non-ASCII signature of digest length without throwing', () => {
+    expect(
+      verifyWebhookSignature({
+        ...sandboxSignatureVector,
+        signature: `é${sandboxSignatureVector.signature.slice(1)}`,
+        toleranceSeconds: Number.MAX_SAFE_INTEGER,
+      }),
+    ).toBe(false);
+  });
+
   it('rejects timestamps outside the replay tolerance', () => {
     expect(
       verifyWebhookSignature({

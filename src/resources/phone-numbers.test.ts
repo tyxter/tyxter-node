@@ -1,13 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { PhoneNumberOrderResponse, PhoneRenewalSummary } from '../contracts.js';
+import { describe, expect, it } from 'vitest';
+import type {
+  PhoneNumberOrderResponse,
+  PhoneRentalContractResponse,
+  PhoneRenewalSummary,
+} from '../contracts.js';
 import { Tyxter } from '../client.js';
-
-type CapturedCall = {
-  url: string;
-  method: string;
-  headers: Record<string, string>;
-  body: string | undefined;
-};
+import { captureSandboxResponse } from '../../test/resource-capture.test-fixtures.js';
 
 const phoneFixture = {
   id: 'pn_test_1',
@@ -27,6 +25,7 @@ const phoneFixture = {
   meta_throughput_tier: null,
   meta_quality_rating: null,
   verified_name: 'Sandbox support',
+  meta_send_health: null,
   pending_name_review: null,
   name_review: null,
   meta_health_synced_at: '2026-08-30T10:00:00.000Z',
@@ -44,30 +43,7 @@ const phoneFixture = {
 };
 
 function withCapture(responseBody: unknown = phoneFixture) {
-  const calls: CapturedCall[] = [];
-  const fetchImpl = vi.fn(
-    async (
-      url: string,
-      init: { method?: string; headers?: Record<string, string>; body?: string; signal?: unknown },
-    ) => {
-      calls.push({
-        url,
-        method: init.method ?? 'GET',
-        headers: init.headers ?? {},
-        body: init.body,
-      });
-      return new Response(JSON.stringify(responseBody), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    },
-  ) as unknown as typeof fetch;
-  const client = new Tyxter({
-    apiKey: 'tx_sandbox_aaaaaaaaaaaaaaaaaaaaaaaa',
-    baseUrl: 'http://test',
-    fetch: fetchImpl,
-  });
-  return { client, calls };
+  return captureSandboxResponse(responseBody);
 }
 
 describe('PhoneNumbersResource', () => {
@@ -93,6 +69,7 @@ describe('PhoneNumbersResource', () => {
   it('preserves the canonical pending Meta-name review observation on reads', async () => {
     const { client } = withCapture({
       ...phoneFixture,
+      meta_send_health: null,
       pending_name_review: {
         requested_name: 'Tyxter Support',
         status: 'META_FUTURE_PENDING_VALUE',
@@ -231,6 +208,26 @@ describe('PhoneNumbersResource', () => {
     expect(calls[0]?.url).toBe('http://test/v1/phone-numbers/orders/pno%2F1');
     expect(calls[0]?.method).toBe('GET');
     expect(order.failure?.code).toBe('phone_number_order_expired');
+  });
+
+  it('retrieveRentalContract GETs an encoded phone id and returns the typed record (#1643)', async () => {
+    const fixture: PhoneRentalContractResponse = {
+      object: 'phone_rental_contract',
+      phone_number_id: 'pn/1',
+      status: 'recorded',
+      not_applicable_reason: null,
+      current_terms: {
+        version: 'phone_rental_v1',
+        url: 'https://tyxter.com/docs/phone-numbers#renewal-policy',
+      },
+      order: orderFixture,
+    };
+    const { client, calls } = withCapture(fixture);
+    const result = await client.phoneNumbers.retrieveRentalContract('pn/1');
+    expect(calls[0]?.url).toBe('http://test/v1/phone-numbers/pn%2F1/rental-contract');
+    expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.body).toBeUndefined();
+    expect(result).toEqual(fixture);
   });
 
   it('disconnect DELETEs /v1/phone-numbers/:id', async () => {
@@ -426,6 +423,38 @@ describe('phone renewal read compatibility', () => {
     expect((await client.phoneNumbers.retrieve(active.id)).renewal).toEqual(active.renewal);
     expect(urls).toHaveLength(3);
   });
+  it('preserves live Meta relation evidence and rolling omission/null through list and retrieve', async () => {
+    const link = {
+      state: 'connected_elsewhere' as const,
+      project_id: 'prj_holder',
+      environment_id: 'env_holder',
+      provider_connection_id: 'pc_holder',
+    };
+    const bodies = [
+      {
+        object: 'list',
+        data: [{ ...phoneFixture, renewal: null, meta_connection_link: link }],
+        has_more: false,
+        next_cursor: null,
+      },
+      { ...phoneFixture, renewal: null, meta_connection_link: null },
+      { ...phoneFixture, renewal: null },
+    ];
+    const client = new Tyxter({
+      apiKey: 'tx_live_fixture',
+      baseUrl: 'http://test',
+      fetch: async () =>
+        new Response(JSON.stringify(bodies.shift()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    expect((await client.phoneNumbers.list()).data[0]?.meta_connection_link).toEqual(link);
+    expect((await client.phoneNumbers.retrieve(phoneFixture.id)).meta_connection_link).toBeNull();
+    expect(await client.phoneNumbers.retrieve(phoneFixture.id)).not.toHaveProperty(
+      'meta_connection_link',
+    );
+  });
   it('retains an older cached provision result without inventing renewal or warnings', async () => {
     const { client } = withCapture();
     const result = await client.phoneNumbers.provision(
@@ -435,5 +464,6 @@ describe('phone renewal read compatibility', () => {
     expect(result).toEqual(phoneFixture);
     expect(result).not.toHaveProperty('renewal');
     expect(result).not.toHaveProperty('warnings');
+    expect(result).not.toHaveProperty('meta_connection_link');
   });
 });

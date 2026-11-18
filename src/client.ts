@@ -243,4 +243,5 @@ export class PublicHttpClient {
   }
 }
 
+/** @public */
 export type { CreateMessageRequest, MessageResponse };

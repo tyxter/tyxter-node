@@ -11,7 +11,7 @@ import type {
   ListAgenticPaymentsQuery,
   ListAgenticPaymentsResponse,
 } from '../contracts.js';
-import { toQs } from './internal.js';
+import { toQs, writeHeaders as agenticHeaders } from './internal.js';
 
 export type AgenticPaymentWriteOptions = { idempotencyKey?: string; traceId?: string };
 
@@ -114,11 +114,4 @@ export class AgenticPaymentsResource {
       agenticHeaders(options),
     );
   }
-}
-
-function agenticHeaders(options: AgenticPaymentWriteOptions): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
-  if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
-  return headers;
 }

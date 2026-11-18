@@ -1,13 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
-import { Tyxter } from '../client.js';
+import { describe, expect, it } from 'vitest';
 import type { WebhookEndpointResponse } from '../contracts.js';
-
-type CapturedCall = {
-  url: string;
-  method: string;
-  headers: Record<string, string>;
-  body: string | undefined;
-};
+import { captureSandboxResponse } from '../../test/resource-capture.test-fixtures.js';
 
 const endpointFixture: WebhookEndpointResponse = {
   id: 'whe_1',
@@ -35,35 +28,7 @@ const testReceiptFixture = {
 };
 
 function withCapture(responseBody: unknown = endpointFixture) {
-  const calls: CapturedCall[] = [];
-  const fetchImpl = vi.fn(
-    async (
-      url: string,
-      init: {
-        method?: string;
-        headers?: Record<string, string>;
-        body?: string;
-        signal?: unknown;
-      },
-    ) => {
-      calls.push({
-        url,
-        method: init.method ?? 'GET',
-        headers: init.headers ?? {},
-        body: init.body,
-      });
-      return new Response(JSON.stringify(responseBody), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    },
-  ) as unknown as typeof fetch;
-  const client = new Tyxter({
-    apiKey: 'tx_sandbox_aaaaaaaaaaaaaaaaaaaaaaaa',
-    baseUrl: 'http://test',
-    fetch: fetchImpl,
-  });
-  return { client, calls };
+  return captureSandboxResponse(responseBody);
 }
 
 describe('WebhookEndpointsResource', () => {

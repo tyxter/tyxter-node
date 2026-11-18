@@ -8,8 +8,9 @@ import type {
   MediaStorageUsageResponse,
   MediaUploadResponse,
 } from '../contracts.js';
+import { parseApiError, TyxterApiError } from '../api-error.js';
 import type { FetchBody, HttpClient } from '../client.js';
-import { toQs } from './internal.js';
+import { toQs, writeHeaders as mediaHeaders } from './internal.js';
 
 export type MediaWriteOptions = { idempotencyKey?: string; traceId?: string };
 
@@ -117,7 +118,7 @@ export class MediaResource {
       session.upload_headers,
     );
     if (!upload.ok) {
-      throw new Error(`Media upload failed with HTTP ${upload.status}.`);
+      throw await uploadFailure(upload);
     }
     return this.completeUpload(session.id, {
       idempotencyKey: options.completeIdempotencyKey,
@@ -126,9 +127,26 @@ export class MediaResource {
   }
 }
 
-function mediaHeaders(options: MediaWriteOptions): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
-  if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
-  return headers;
+/**
+ * The upload PUT answers with the standard error envelope (for example
+ * `media_blob_too_large` when the body exceeds the declared `byte_length`), so
+ * surface it as a `TyxterApiError` a caller can branch on by `code` (#1873).
+ * A failure without that envelope, such as a proxy's HTML 502, keeps the
+ * status-only message.
+ */
+async function uploadFailure(response: Response): Promise<Error> {
+  const text = await response.text().catch(() => '');
+  const error = parseApiError(response.status, parseJsonBody(text));
+  return error instanceof TyxterApiError
+    ? error
+    : new Error(`Media upload failed with HTTP ${response.status}.`);
+}
+
+function parseJsonBody(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }

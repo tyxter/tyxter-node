@@ -15,16 +15,9 @@ import type {
   PublishAutomationRequest,
   UpdateAutomationRequest,
 } from '../contracts.js';
-import { toQs } from './internal.js';
+import { toQs, writeHeaders as headersFor } from './internal.js';
 
 type RequestOptions = { idempotencyKey?: string; traceId?: string };
-
-function headersFor(options: RequestOptions): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
-  if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
-  return headers;
-}
 
 export class AutomationsResource {
   constructor(private readonly http: HttpClient) {}

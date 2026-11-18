@@ -6,7 +6,7 @@ import type {
   PaymentResponse,
   RequestPaymentApprovalRequest,
 } from '../contracts.js';
-import { toQs } from './internal.js';
+import { toQs, writeHeaders as paymentHeaders } from './internal.js';
 
 export type PaymentWriteOptions = { idempotencyKey?: string; traceId?: string };
 
@@ -54,11 +54,4 @@ export class PaymentsResource {
       paymentHeaders(options),
     );
   }
-}
-
-function paymentHeaders(options: PaymentWriteOptions): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
-  if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
-  return headers;
 }

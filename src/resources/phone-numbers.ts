@@ -9,6 +9,7 @@ import type {
   ListAvailableRegionsResponse,
   ListPhoneNumbersResponse,
   PhoneNumberOrderResponse,
+  PhoneRentalContractResponse,
   PhoneNumberResponse,
   PhoneNumberReadResponse,
   ProvisionPhoneNumberRequest,
@@ -30,6 +31,14 @@ export class PhoneNumbersResource {
     return this.http.request<PhoneNumberReadResponse>(
       'GET',
       `/v1/phone-numbers/${encodeURIComponent(id)}`,
+    );
+  }
+
+  /** Reads the approval-time rental record and today's terms, including during credit exhaustion. */
+  async retrieveRentalContract(id: string): Promise<PhoneRentalContractResponse> {
+    return this.http.request<PhoneRentalContractResponse>(
+      'GET',
+      `/v1/phone-numbers/${encodeURIComponent(id)}/rental-contract`,
     );
   }
 

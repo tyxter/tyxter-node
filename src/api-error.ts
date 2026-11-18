@@ -1,5 +1,6 @@
 import type {
   PhoneNumberRentalApprovalRequiredDetails,
+  MetaPhoneNumberAlreadyConnectedDetails,
   ServiceWindowRequiredDetails,
   TyxterErrorBody,
   TyxterWireErrorBody,
@@ -16,6 +17,7 @@ export class TyxterApiError extends Error {
   readonly retryable?: false;
   readonly requestId?: string;
   readonly traceId?: string;
+  readonly docUrl?: string;
   /** Legacy listen-session recovery view. The complete response is in rawBody. */
   readonly details?: WebhookListenSessionConflictDetails;
   /** null when recovery needs engagement, consent or pending-send resolution; absent on unrelated errors. */
@@ -27,6 +29,8 @@ export class TyxterApiError extends Error {
    * its `expires_at`. Absent on every other error.
    */
   readonly rentalOrder?: PhoneNumberRentalApprovalRequiredDetails['order'];
+  /** Same-organization holder, when supplied on `meta_phone_number_already_connected`. */
+  readonly connectedPhoneHolder?: MetaPhoneNumberAlreadyConnectedDetails;
   /** Service-window evidence, when supplied on `service_window_required`. */
   readonly serviceWindow?: ServiceWindowRequiredDetails;
   /** Existing recovery view: metadata from newer error families is in rawBody. */
@@ -45,6 +49,7 @@ export class TyxterApiError extends Error {
     this.retryable = body.retryable;
     this.requestId = body.request_id;
     this.traceId = body.trace_id;
+    this.docUrl = body.doc_url;
     this.details = body.details && 'active_session' in body.details ? body.details : undefined;
     this.guardReason =
       body.details && 'guard_reason' in body.details ? body.details.guard_reason : undefined;
@@ -55,6 +60,14 @@ export class TyxterApiError extends Error {
       body.details &&
       'order' in body.details
         ? body.details.order
+        : undefined;
+    this.connectedPhoneHolder =
+      body.code === 'meta_phone_number_already_connected' &&
+      body.details &&
+      'project_id' in body.details &&
+      'environment_id' in body.details &&
+      'provider_connection_id' in body.details
+        ? body.details
         : undefined;
     this.serviceWindow =
       body.code === 'service_window_required' &&

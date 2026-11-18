@@ -84,7 +84,7 @@ export class ProviderConnectionsResource {
   ): Promise<ProviderConnectionResponse> {
     return this.http.request<ProviderConnectionResponse>(
       'POST',
-      `/v1/provider-connections/${connectionId}/salvy/rotate`,
+      `/v1/provider-connections/${encodeURIComponent(connectionId)}/salvy/rotate`,
       body,
       { 'Idempotency-Key': idempotencyKey },
     );
@@ -96,7 +96,7 @@ export class ProviderConnectionsResource {
   ): Promise<ProviderConnectionResponse> {
     return this.http.request<ProviderConnectionResponse>(
       'POST',
-      `/v1/provider-connections/${connectionId}/salvy/discovery`,
+      `/v1/provider-connections/${encodeURIComponent(connectionId)}/salvy/discovery`,
       {},
       { 'Idempotency-Key': idempotencyKey },
     );
@@ -109,7 +109,7 @@ export class ProviderConnectionsResource {
     const qs = toQs({ limit: query.limit, starting_after: query.starting_after });
     return this.http.request<ListSalvyNumbersResponse>(
       'GET',
-      `/v1/provider-connections/${connectionId}/salvy/numbers${qs}`,
+      `/v1/provider-connections/${encodeURIComponent(connectionId)}/salvy/numbers${qs}`,
     );
   }
 
@@ -168,7 +168,7 @@ export class ProviderConnectionsResource {
   ): Promise<MetaConnectionMutationResponse> {
     return this.http.request<MetaConnectionMutationResponse>(
       'POST',
-      `/v1/provider-connections/${connectionId}/meta/complete-registration`,
+      `/v1/provider-connections/${encodeURIComponent(connectionId)}/meta/complete-registration`,
       undefined,
       idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
     );
@@ -182,14 +182,14 @@ export class ProviderConnectionsResource {
   async retrieve(connectionId: string): Promise<ProviderConnectionResponse> {
     return this.http.request<ProviderConnectionResponse>(
       'GET',
-      `/v1/provider-connections/${connectionId}`,
+      `/v1/provider-connections/${encodeURIComponent(connectionId)}`,
     );
   }
 
   async delete(connectionId: string): Promise<DeleteProviderConnectionResponse> {
     return this.http.request<DeleteProviderConnectionResponse>(
       'DELETE',
-      `/v1/provider-connections/${connectionId}`,
+      `/v1/provider-connections/${encodeURIComponent(connectionId)}`,
     );
   }
 }

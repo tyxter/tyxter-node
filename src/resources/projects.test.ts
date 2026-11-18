@@ -2,13 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { TyxterApiError } from '../api-error.js';
 import { Tyxter } from '../client.js';
-
-type CapturedCall = {
-  url: string;
-  method: string;
-  headers: Record<string, string>;
-  body: string | undefined;
-};
+import { captureSandboxWriteResponse } from '../../test/resource-capture.test-fixtures.js';
 
 function withCapture(
   responseBody: unknown = {
@@ -24,30 +18,7 @@ function withCapture(
     environments: [],
   },
 ) {
-  const calls: CapturedCall[] = [];
-  const fetchImpl = vi.fn(
-    async (
-      url: string,
-      init: { method?: string; headers?: Record<string, string>; body?: string },
-    ) => {
-      calls.push({
-        url,
-        method: init.method ?? 'GET',
-        headers: init.headers ?? {},
-        body: init.body,
-      });
-      return new Response(JSON.stringify(responseBody), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    },
-  ) as unknown as typeof fetch;
-  const client = new Tyxter({
-    apiKey: 'tx_sandbox_aaaaaaaaaaaaaaaaaaaaaaaa',
-    baseUrl: 'http://test',
-    fetch: fetchImpl,
-  });
-  return { client, calls };
+  return captureSandboxWriteResponse(responseBody);
 }
 
 describe('ProjectsResource', () => {

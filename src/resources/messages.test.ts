@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Tyxter } from '../client.js';
-import { WhatsAppMessage } from '../index.js';
+import { WhatsAppMessage, type InteractiveCtaUrlMessagePayload } from '../index.js';
 
 type CapturedCall = {
   url: string;
@@ -472,6 +472,32 @@ describe('MessagesResource', () => {
           },
         },
       },
+    });
+  });
+
+  it('sends a typed CTA URL button through the WhatsApp facade (#1948)', async () => {
+    const { client, calls } = withCapture();
+    const interactive = {
+      type: 'cta_url',
+      body: { text: 'Your journal entry is ready.' },
+      action: {
+        name: 'cta_url',
+        parameters: { display_text: 'Read the journal', url: 'https://example.com/journal' },
+      },
+    } satisfies InteractiveCtaUrlMessagePayload;
+
+    await client.whatsapp.sendInteractive({
+      from: 'phone_number_id',
+      to: '+5511999999999',
+      interactive,
+    });
+
+    const body = JSON.parse(calls[0]?.body ?? '{}') as unknown;
+    expect(body).toEqual({
+      channel: 'whatsapp',
+      sender: { type: 'whatsapp_phone_number', id: 'phone_number_id' },
+      recipient: { type: 'phone_e164', id: '+5511999999999' },
+      message: { type: 'interactive', interactive },
     });
   });
 

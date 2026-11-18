@@ -37,6 +37,60 @@ function withCapture(responseBody: unknown = {}, status = 200) {
 }
 
 describe('ProviderConnectionsResource', () => {
+  it.each([
+    {
+      name: 'Salvy rotation',
+      method: 'POST',
+      suffix: '/salvy/rotate',
+      request: (client: Tyxter, id: string) =>
+        client.providerConnections.salvy.rotate(id, { api_key: 'replacement' }, 'idem_rotate'),
+    },
+    {
+      name: 'Salvy discovery refresh',
+      method: 'POST',
+      suffix: '/salvy/discovery',
+      request: (client: Tyxter, id: string) =>
+        client.providerConnections.salvy.refreshDiscovery(id, 'idem_discovery'),
+    },
+    {
+      name: 'Salvy number listing',
+      method: 'GET',
+      suffix: '/salvy/numbers?limit=10&starting_after=cursor%2F1',
+      request: (client: Tyxter, id: string) =>
+        client.providerConnections.salvy.listNumbers(id, {
+          limit: 10,
+          starting_after: 'cursor/1',
+        }),
+    },
+    {
+      name: 'Meta registration completion',
+      method: 'POST',
+      suffix: '/meta/complete-registration',
+      request: (client: Tyxter, id: string) =>
+        client.providerConnections.meta.completeRegistration(id, 'idem_complete'),
+    },
+    {
+      name: 'retrieval',
+      method: 'GET',
+      suffix: '',
+      request: (client: Tyxter, id: string) => client.providerConnections.retrieve(id),
+    },
+    {
+      name: 'deletion',
+      method: 'DELETE',
+      suffix: '',
+      request: (client: Tyxter, id: string) => client.providerConnections.delete(id),
+    },
+  ])('encodes the connection id once for $name', async ({ method, suffix, request }) => {
+    const { client, calls } = withCapture();
+
+    await request(client, 'pc/../x?y#z%2F');
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      `${method} http://test/v1/provider-connections/pc%2F..%2Fx%3Fy%23z%252F${suffix}`,
+    ]);
+  });
+
   it('GETs /v1/provider-connections with cursor params', async () => {
     const { client, calls } = withCapture({
       object: 'list',

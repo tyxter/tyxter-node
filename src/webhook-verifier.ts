@@ -23,10 +23,13 @@ export function verifyWebhookSignature(input: VerifyWebhookInput): boolean {
   const now = Math.floor(Date.now() / 1000);
   if (Math.abs(now - ts) > tolerance) return false;
 
-  const expected = createHmac('sha256', input.secret)
-    .update(`${input.timestamp}.${input.rawBody}`)
-    .digest('hex');
-
-  if (expected.length !== input.signature.length) return false;
-  return timingSafeEqual(Buffer.from(expected), Buffer.from(input.signature));
+  const expected = Buffer.from(
+    createHmac('sha256', input.secret).update(`${input.timestamp}.${input.rawBody}`).digest('hex'),
+  );
+  // Compare byte lengths, not string lengths: a signature with a non-ASCII
+  // character has as many characters as the hex digest but more bytes, and
+  // `timingSafeEqual` throws on buffers of different length.
+  const provided = Buffer.from(input.signature);
+  if (expected.length !== provided.length) return false;
+  return timingSafeEqual(expected, provided);
 }

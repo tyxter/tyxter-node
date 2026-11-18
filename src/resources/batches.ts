@@ -5,7 +5,7 @@ import type {
   MessageBatchResponse,
 } from '../contracts.js';
 import type { HttpClient } from '../client.js';
-import { toQs } from './internal.js';
+import { toQs, writeHeaders as controlHeaders } from './internal.js';
 
 export class BatchesResource {
   constructor(private readonly http: HttpClient) {}
@@ -88,14 +88,4 @@ export class BatchesResource {
       controlHeaders(options),
     );
   }
-}
-
-function controlHeaders(options: {
-  idempotencyKey?: string;
-  traceId?: string;
-}): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
-  if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
-  return headers;
 }

@@ -21,6 +21,17 @@ export class WebhookEventsResource {
     return this.http.request<ListWebhookEventsResponse>('GET', `/v1/webhook-events${toQs(query)}`);
   }
 
+  /**
+   * Long-polls the pull feed of customer-visible webhook events (`GET /v1/webhook-events/listen`).
+   * Production keys need no listen session. Send `next_cursor` back as `cursor` on every poll: a
+   * cursor continues across sessions or with none, and `next_cursor` is never null after a read
+   * that passed one. A cursor read is bounded by its cursor and by event retention (about 30
+   * days; financial and fiscal event types longer), never by a session. An event whose writing
+   * transaction is still open is delayed until it commits, never skipped. Without a cursor or
+   * session, a production poll starts at the current tail unless `start_at: 'oldest'`; sandbox
+   * starts at oldest. Pollers are not coordinated: each reads the whole feed and all share the
+   * environment poll budget.
+   */
   async listen(
     query: Partial<ListenWebhookEventsQuery> = {},
   ): Promise<ListenWebhookEventsResponse> {
@@ -30,6 +41,10 @@ export class WebhookEventsResource {
     );
   }
 
+  /**
+   * Retrieves one listen event by id while it is retained (about 30 days; financial and fiscal
+   * event types longer). Production keys need no listen session.
+   */
   async retrieveListenEvent(
     outboxEventId: string,
     query: Partial<RetrieveListenWebhookEventQuery> = {},
@@ -40,6 +55,12 @@ export class WebhookEventsResource {
     );
   }
 
+  /**
+   * Creates a short-lived production listen session.
+   *
+   * @deprecated Production `listen()` and `retrieveListenEvent()` need no session: poll without
+   * one and send `next_cursor` back as `cursor`. The route keeps working for existing callers.
+   */
   async createListenSession(
     input: CreateWebhookListenSessionRequest = {},
     options: { idempotencyKey?: string } = {},
@@ -54,6 +75,12 @@ export class WebhookEventsResource {
     );
   }
 
+  /**
+   * Disables a production listen session before its automatic expiry.
+   *
+   * @deprecated Production `listen()` needs no session: stop passing `listen_session_id`. The
+   * route keeps working for existing callers.
+   */
   async disableListenSession(id: string): Promise<WebhookListenSessionResponse> {
     return this.http.request<WebhookListenSessionResponse>(
       'DELETE',

@@ -71,14 +71,30 @@ jobs:
       - name: Verify the registry package
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_STATE: ${{ steps.release.outputs.state }}
         run: |
           set -euo pipefail
           git restore package.json
-          node release.mjs published
+          # Waits up to 10 minutes for npm to serve the version's metadata and tarball. The
+          # publishing run also requires its uploaded tarball and dist-tag; a recovery cannot.
+          if [ "$RELEASE_STATE" = unpublished ]; then
+            node release.mjs published "$RUNNER_TEMP/tyxter.tgz"
+          else
+            node release.mjs published
+          fi
           consumer="$RUNNER_TEMP/tyxter-registry-consumer"
           mkdir "$consumer"
           cp smoke.mjs "$consumer/smoke.mjs"
           printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
           cd "$consumer"
-          pnpm add --ignore-scripts "tyxter@$RELEASE_VERSION"
+          # npm caches the package index for up to 5 minutes, so pnpm can still miss the version.
+          for attempt in 1 2 3 4 5 6; do
+            if pnpm add --ignore-scripts "tyxter@$RELEASE_VERSION"; then break; fi
+            if [ "$attempt" -eq 6 ]; then
+              echo "::error::pnpm could not install tyxter@$RELEASE_VERSION from npm after 6 attempts"
+              exit 1
+            fi
+            echo "pnpm could not install tyxter@$RELEASE_VERSION yet (attempt $attempt of 6); retrying in 60s"
+            sleep 60
+          done
           node smoke.mjs
