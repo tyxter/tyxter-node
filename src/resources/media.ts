@@ -130,7 +130,7 @@ export class MediaResource {
 /**
  * The upload PUT answers with the standard error envelope (for example
  * `media_blob_too_large` when the body exceeds the declared `byte_length`), so
- * surface it as a `TyxterApiError` a caller can branch on by `code` (#1873).
+ * surface it as a `TyxterApiError` a caller can branch on by `code`.
  * A failure without that envelope, such as a proxy's HTML 502, keeps the
  * status-only message.
  */

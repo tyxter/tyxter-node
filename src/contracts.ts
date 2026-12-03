@@ -56,14 +56,14 @@ export interface PhoneNumberRentalApprovalRequiredDetails {
   };
 }
 
-/** Same-organization holder of an already-connected Meta phone (#1853). */
+/** Same-organization holder of an already-connected Meta phone. */
 export interface MetaPhoneNumberAlreadyConnectedDetails {
   project_id: string;
   environment_id: string;
   provider_connection_id: string;
 }
 
-/** Bounded evidence for a `service_window_required` refusal (#1366). */
+/** Bounded evidence for a `service_window_required` refusal. */
 export interface ServiceWindowRequiredDetails {
   reason: 'no_inbound' | 'window_expired' | 'recipient_ambiguous';
   last_inbound_at: string | null;
@@ -102,6 +102,7 @@ export interface TyxterWireErrorBody extends TyxterErrorBodyFields {
     | PhoneNumberRentalApprovalRequiredDetails
     | MetaPhoneNumberAlreadyConnectedDetails
     | ServiceWindowRequiredDetails
+    | { reopens_at: string }
     | { next_allowed_at: string | null; guard_reason?: string };
 }
 
@@ -143,7 +144,7 @@ export interface TyxterWireErrorResponse {
   error: TyxterWireErrorBody;
 }
 
-// --- Agent feedback intake (ADR-025) ---------------------------------------
+// --- Agent feedback intake ---------------------------------------
 
 export interface FeedbackRelatedError {
   code?: string;
@@ -404,6 +405,13 @@ export type MessageReadSenderIdentity =
   | (MessageIdentity & { profile_name: string | null })
   | (PhoneLessInboundSenderIdentity & { profile_name: string | null });
 
+/**
+ * A phone-less WhatsApp Business app echo has an unresolved recipient. Meta
+ * withheld the phone number. Do not treat the empty id as a sendable recipient
+ * or substitute a synthetic identifier.
+ */
+export type MessageReadRecipientIdentity = MessageIdentity | PhoneLessInboundSenderIdentity;
+
 export type StructuredPhoneE164Identity = {
   type: 'phone_e164';
   country_calling_code: string;
@@ -511,15 +519,20 @@ export interface MessageResponse {
   status: string;
   /**
    * Why this message is in its current status, when there is a reason worth
-   * naming. The only value emitted today is `messaging_limit_pacing`: the
-   * message is queued because the sending number has used up WhatsApp's daily
-   * allowance of NEW recipients, so Tyxter is holding the send rather than
-   * pushing it into a rejection. Nothing is lost and no action is needed — it
-   * sends by itself once allowance frees up, and re-sending would only
-   * duplicate it.
+   * naming. Two values are emitted today, both while the message is `queued`:
    *
-   * `null` otherwise, including for a message queued for any other reason, so
-   * `null` on its own never means "not paced" — read it together with `status`.
+   * - `messaging_limit_pacing`: the sending number has used up WhatsApp's daily
+   *   allowance of NEW recipients, so Tyxter is holding the send rather than
+   *   pushing it into a rejection. It sends by itself once allowance frees up.
+   * - `awaiting_earlier_message`: an earlier message to the same recipient from
+   *   the same sending number has not been accepted by WhatsApp yet, so Tyxter
+   *   holds this one to keep them in order. It sends once the earlier one is
+   *   accepted or ends, or after at most 30 seconds.
+   *
+   * Nothing is lost and no action is needed, and re-sending would only
+   * duplicate it. `null` otherwise, including for a message queued for any
+   * other reason, so `null` on its own never means "not held" — read it
+   * together with `status`.
    * Typed as `string` rather than a union on purpose: treat the set of values as
    * open, because more reasons may be named later.
    */
@@ -544,7 +557,7 @@ export interface MessageEventResponse {
 /**
  * Raw provider failure detail (Meta Graph API `error` object), surfaced
  * alongside the normalized `error_code` on a failed message so an agent can read
- * the provider's own diagnostics. `null` on a non-failed message (#300).
+ * the provider's own diagnostics. `null` on a non-failed message.
  */
 export interface MessageProviderError {
   message?: string | null;
@@ -578,6 +591,12 @@ interface InboundMessageMediaBase {
   mime_type: string;
   byte_length: number;
   filename: string | null;
+  /**
+   * Image, video and document only: the text the sender wrote with the
+   * attachment, or null when there is none. Null once the message is redacted;
+   * omitted for audio and stickers.
+   */
+  caption?: string | null;
 }
 
 /**
@@ -595,15 +614,14 @@ export type InboundMessageMediaDescriptor = InboundMessageMediaBase &
   );
 
 /**
- * Detail for an inbound message whose content the provider refused to deliver
- * (`type: 'unsupported'`) — WhatsApp video notes, polls, and some view-once
- * content, carrying Meta error `131051`.
+ * Detail for an inbound message or WhatsApp Business app echo whose content
+ * the provider withheld (`type: 'unsupported'`). Inbound examples include
+ * WhatsApp video notes, polls, and some view-once content with Meta error `131051`.
  *
- * The bytes never reach Tyxter and never will: `media` is `null` on these rows
- * and `payload` holds only the refusal envelope, so the useful reply is asking
- * the sender to resend in a supported format. `reason` is the provider's own
- * error code and explanation, or `null` when it sent no usable error block; it
- * is never half-reported.
+ * `media` is `null` on these rows and `payload` can hold the refusal envelope.
+ * For inbound messages, ask the sender to resend in a supported format.
+ * `reason` is the provider's error code and explanation, or `null` when it sent
+ * no usable error block. The code and explanation are reported together.
  */
 export interface InboundUnsupportedDescriptor {
   provider_type: string | null;
@@ -611,16 +629,40 @@ export interface InboundUnsupportedDescriptor {
 }
 
 /**
- * Detail for an inbound message the provider delivered in a type Tyxter does
- * not project into a typed field yet (`type: 'unknown'`) — shared locations,
- * contact cards, orders, system notices, or a newly-launched provider type.
+ * Detail for an inbound message or WhatsApp Business app echo in a type Tyxter
+ * does not project into a typed field yet (`type: 'unknown'`). Inbound examples
+ * include shared locations, contact cards, orders, system notices, and newly
+ * launched provider types.
  *
- * The content did arrive: read it from the raw `payload` on retrieve, or with
- * `include: 'payload'` on the list read. Only the typed view is missing, so an
- * auto-reply asking the sender to resend would be wrong here.
+ * A shared location and contact cards are typed beside it as `location` and
+ * `contacts`. Read other content from the raw `payload` on retrieve or with
+ * `include: 'payload'` on the list read.
  */
 export interface InboundUnknownDescriptor {
   provider_type: string | null;
+}
+
+/**
+ * A location the sender shared, on an inbound `type: 'unknown'` message whose
+ * provider type is `location`. Decimal degrees; place details are null when the
+ * sender's app attached none. Gone once the message is redacted.
+ */
+export interface InboundSharedLocation {
+  latitude: number;
+  longitude: number;
+  name: string | null;
+  address: string | null;
+  url: string | null;
+}
+
+/**
+ * One contact card the sender shared, on an inbound `type: 'unknown'` message
+ * whose provider type is `contacts`. Names and phones only. Gone once the
+ * message is redacted.
+ */
+export interface InboundSharedContact {
+  name: { formatted_name: string | null; first_name: string | null; last_name: string | null };
+  phones: Array<{ phone: string | null; wa_id: string | null; type: string | null }>;
 }
 
 export interface MessageContext {
@@ -632,10 +674,15 @@ export interface MessageContext {
 export interface MessageDetailResponse extends MessageResponse {
   context?: MessageContext | null;
   direction: string;
+  /**
+   * api for outbound sends through Tyxter, whatsapp_business_app for WhatsApp Business app echoes, and null for inbound messages.
+   * Older API responses and stored cancel replays may omit it.
+   */
+  origin?: 'api' | 'whatsapp_business_app' | null;
   channel: MessageChannel;
   type: string;
   sender: MessageReadSenderIdentity;
-  recipient: MessageIdentity;
+  recipient: MessageReadRecipientIdentity;
   provider: string | null;
   provider_message_id: string | null;
   template_name: string | null;
@@ -649,21 +696,28 @@ export interface MessageDetailResponse extends MessageResponse {
    */
   media: InboundMessageMediaDescriptor | null;
   /**
-   * Set when the provider refused to deliver this inbound message
-   * (`type: 'unsupported'`); `null` on every other message. Present on retrieve
-   * and list responses independently of `include: 'payload'` — the default list
-   * omits the payload, and for these rows this descriptor is the only typed
-   * answer to what the customer tried to send. Never set together with
-   * `unknown`, and `media` is `null` beside it.
+   * Refusal details for an inbound message or WhatsApp Business app echo of
+   * `type: 'unsupported'`. Available on retrieve and default list reads.
+   * `unknown` and `media` are null beside it.
    */
   unsupported: InboundUnsupportedDescriptor | null;
   /**
-   * Set when the provider delivered an inbound type Tyxter does not project
-   * yet (`type: 'unknown'`); `null` on every other message. Present on retrieve
-   * and list responses independently of `include: 'payload'`, though the
-   * content itself lives in `payload`. Never set together with `unsupported`.
+   * Provider format for an inbound message or WhatsApp Business app echo of
+   * `type: 'unknown'`. Available on retrieve and default list reads.
+   * A shared location or contact cards are typed in `location` / `contacts`;
+   * read other content in `payload`. `unsupported` is null beside it.
    */
   unknown: InboundUnknownDescriptor | null;
+  /**
+   * The location the sender shared, beside `unknown` (provider type
+   * `location`). Null on every other message and once the message is redacted.
+   */
+  location?: InboundSharedLocation | null;
+  /**
+   * The contact cards the sender shared, beside `unknown` (provider type
+   * `contacts`). Null on every other message and once the message is redacted.
+   */
+  contacts?: InboundSharedContact[] | null;
   /**
    * Raw request/provider payload for diagnostics. Provider-specific fields,
    * including private short-lived media URLs, are not supported integration
@@ -868,7 +922,7 @@ export interface WebhookEndpointResponse {
   held_event_count?: number;
   /** Creation time of the oldest currently held event, or null when none are held. */
   oldest_held_event_at?: string | null;
-  // Endpoint health for the auto-disable circuit breaker (#276).
+  // Endpoint health for the auto-disable circuit breaker.
   // `disabled_reason` is `unhealthy_consecutive_failures` when the breaker
   // tripped, else null. Re-enable with PATCH status:active once the host recovers.
   disabled_reason: string | null;
@@ -935,12 +989,31 @@ export interface WebhookEventEnvelope<TType extends string = string, TData = Jso
   type: TType;
   created_at: string;
   occurred_at?: string;
-  /** Shared with listen payload.id; historical snapshots and endpoint probes omit it. Refs #1919. */
+  /** Shared with listen payload.id; historical snapshots and endpoint probes omit it. */
   source_event_id?: string;
   environment: EnvironmentKind;
   trace_id: string;
   data: TData;
 }
+
+/** @public Opt-in snapshot of a WhatsApp Business app echo. */
+export type MessageEchoWebhookEnvelope = WebhookEventEnvelope<
+  'message.echo',
+  Omit<
+    MessageDetailResponse,
+    'events' | 'channel' | 'direction' | 'origin' | 'media' | 'payload'
+  > & {
+    channel: 'whatsapp';
+    direction: 'outbound';
+    origin: 'whatsapp_business_app';
+    media: null;
+    /** The same message ID as id. */
+    message_id: string;
+  } & (
+      | { echo: { action: 'created' | 'edited' }; payload: JsonObject }
+      | { echo: { action: 'revoked' }; payload: null }
+    )
+>;
 
 /** @public */
 export type MessageMediaTranscriptionWebhookEventType =
@@ -966,6 +1039,8 @@ export interface GroupMessageReceivedWebhookData extends MessageWebhookData {
     media?: InboundMessageMediaDescriptor;
     unsupported?: InboundUnsupportedDescriptor;
     unknown?: InboundUnknownDescriptor;
+    location?: InboundSharedLocation;
+    contacts?: InboundSharedContact[];
     interactive?: JsonObject;
     context?: MessageContext;
   };
@@ -1577,6 +1652,15 @@ export interface ListProjectsQuery {
 
 export type ListProjectsResponse = ListResponse<ProjectResponse>;
 
+export type SandboxMessageEchoRequest =
+  | { action: 'created'; from: string; to: string; text: { body: string } }
+  | { action: 'edited'; message_id: string; text: { body: string } }
+  | { action: 'revoked'; message_id: string };
+
+export interface SandboxMessageEchoResponse {
+  message_id: string;
+}
+
 export interface InboundSandboxMessageRequest {
   /** Tyxter group id; to names its host phone and from the participant. */
   group_id?: string;
@@ -1934,7 +2018,7 @@ export interface ListRateCardsQuery {
 }
 export type ListRateCardsResponse = ListResponse<RateCardResponse>;
 
-// --- Subscription plans (ADR-026 Lever 3) ---
+// --- Subscription plans ---
 export type SubscriptionBillingRail = 'stripe_card' | 'pix_annual';
 export interface PlanOfferingResponse {
   object: 'plan_offering';
@@ -2085,37 +2169,6 @@ export interface ListPhoneRenewalsQuery {
 }
 export type ListPhoneRenewalsResponse = ListResponse<PhoneRenewalResponse>;
 
-export interface PhoneManagementCoverageResponse {
-  state: 'plan' | 'prepaid' | 'none';
-  covered_until: string | null;
-  next_charge_at: string | null;
-  next_charge_brl: string | null;
-}
-export interface PhoneManagementResponse {
-  phone_number_id: string;
-  coverage: PhoneManagementCoverageResponse;
-  covered_until: string | null;
-  next_charge_at: string | null;
-  next_charge_brl: string | null;
-  current_month_payment_status?: 'paid' | 'unpaid' | 'not_charged' | null;
-  disable_at?: string | null;
-  service_state?:
-    'serving' | 'disabled_unpaid_month_end' | 'funding_required' | 'not_serving' | null;
-}
-export interface PhoneManagementSummary {
-  retained_count: number;
-  monthly_total_brl: string;
-  next_charge_at: string | null;
-  next_charge_brl?: string | null;
-}
-export interface ListPhoneManagementQuery {
-  limit?: number;
-  starting_after?: string;
-}
-export type ListPhoneManagementResponse = ListResponse<PhoneManagementResponse> & {
-  summary: PhoneManagementSummary;
-};
-
 export type InvoiceStatus = 'generating' | 'ready' | 'failed';
 export interface InvoiceResponse {
   id: string;
@@ -2144,7 +2197,7 @@ export interface InvoiceDownloadResponse {
   expires_at: string;
 }
 
-// --- Fiscal / NFS-e (ADR-027) ------------------------------------------------
+// --- Fiscal / NFS-e ------------------------------------------------
 // Org-level legal service-tax documents. Reads never expose the certificate,
 // the signed DPS, stored event bodies, the tomador snapshot, or config snapshots.
 export type FiscalDocumentStatus =
@@ -2649,13 +2702,17 @@ export interface SalvyConnectionInfo {
  * complete-registration: a Meta Embedded Signup OAuth code exchange
  * (`exchangeMetaOAuthCode`), a Meta complete-registration
  * (`completeMetaRegistration`), a Meta registration made internally, a legacy
- * Meta token rotation, or an Iniciador agentic registration made in the dashboard.
+ * Meta token rotation, Tyxter connecting a WhatsApp Business Account Meta
+ * shared during a signup whose browser never returned
+ * (`meta_partner_install_recovery`, queued by no request of yours), or an
+ * Iniciador agentic registration made in the dashboard.
  */
 export type ProviderConnectionOperationKind =
   | 'meta_registration'
   | 'meta_token_rotation'
   | 'meta_oauth_exchange'
   | 'meta_registration_completion'
+  | 'meta_partner_install_recovery'
   | 'iniciador_agentic_registration';
 /**
  * Why a provider-connection operation failed: the stable error code the same
@@ -2706,7 +2763,8 @@ export interface ProviderConnectionOperation {
 export interface RegisterSalvyConnectionRequest {
   api_key: string;
   display_name?: string;
-  continuation_terms_version: 'salvy_byok_v1';
+  /** @deprecated Accepted and ignored. */
+  continuation_terms_version?: unknown;
 }
 export type ApiKeyRegisterSalvyConnectionRequest = RegisterSalvyConnectionRequest;
 export type DashboardBffRegisterSalvyConnectionRequest = RegisterSalvyConnectionRequest;
@@ -2719,10 +2777,13 @@ export interface SalvyNumberResponse {
   provider_number_id: string;
   phone: string;
   provider_status: string;
+  linked: boolean;
+  linked_project_id: string | null;
   imported_phone_number_id: string | null;
 }
 export interface ListSalvyNumbersResponse {
   object: 'list';
+  discovered_at: string | null;
   data: SalvyNumberResponse[];
   has_more: boolean;
   next_cursor: string | null;
@@ -2790,7 +2851,11 @@ export interface MetaOnboardingConfigResponse {
     config_id: string;
     response_type: 'code';
     override_default_response_type: true;
-    extras: { version: 'v4'; sessionInfoVersion: '3' };
+    extras: {
+      version: 'v4';
+      sessionInfoVersion: '3';
+      featureType: 'whatsapp_business_app_onboarding';
+    };
   };
   completion_endpoint: '/v1/provider-connections/meta/oauth';
 }
@@ -2907,7 +2972,21 @@ export interface ProviderConnectionResponse {
   updated_at: string;
   disconnected_at: string | null;
 }
-export type ListProviderConnectionsResponse = ListResponse<ProviderConnectionResponse>;
+export interface ProviderConnectionReadResponse extends ProviderConnectionResponse {
+  /** Meta’s cause on connection reads. Null when Tyxter has no cause recorded for the current Meta removal or after reconnecting. */
+  disconnection_reason?:
+    | 'ACCOUNT_DISCONNECTED'
+    | 'BUSINESS_DOWNGRADE'
+    | 'CHANGE_NUMBER'
+    | 'COMPANION_INACTIVITY'
+    | 'PRIMARY_INACTIVITY'
+    | 'USER_RE_REGISTERED'
+    | 'unknown'
+    | null;
+  /** Who initiated the disconnect according to Meta, when recorded for the current removal. */
+  disconnection_initiated_by?: 'USER' | 'SYSTEM' | 'unknown' | null;
+}
+export type ListProviderConnectionsResponse = ListResponse<ProviderConnectionReadResponse>;
 
 /**
  * DELETE /v1/provider-connections/{connectionId} returns a compact disconnect
@@ -3047,7 +3126,7 @@ export interface MetaSignupSessionResponse {
   id: string;
   object: 'meta_signup_session';
   status: MetaSignupSessionStatus;
-  /** #1204 terminal handoff failure; start a new session rather than exchanging a late code. */
+  /** terminal handoff failure; start a new session rather than exchanging a late code. */
   error?: {
     code: 'meta_signup_session_expired';
     reason: 'meta_signup_callback_lost' | 'popup_no_return';
@@ -3584,6 +3663,11 @@ export interface AutomationStepRunResponse {
   attempt: number;
   status: AutomationStepRunStatus;
   input_summary: JsonObject | null;
+  /**
+   * A skipped send step can report `skip_reason` as `agent_handoff` before any
+   * message is created, or `whatsapp_business_app_reply` with the `message_id`
+   * of the queued reply Tyxter cancelled. The summary can carry other keys.
+   */
   output_summary: JsonObject | null;
   error_code: string | null;
   error_message: string | null;
@@ -3618,7 +3702,8 @@ export type ImportSalvyPhoneNumberRequest = {
   provider_number_id: string;
   meta_phone_number_id?: string;
   display_name?: string;
-  continuation_terms_version: 'salvy_byok_v1';
+  /** @deprecated Accepted and ignored. */
+  continuation_terms_version?: unknown;
 };
 
 export type CompleteSalvyPhoneRegistrationRequest = {
@@ -3761,28 +3846,10 @@ export interface PhoneNumberPendingNameReviewResponse {
   /** Same successful health-sweep freshness fact as `meta_health_synced_at`. */
   observed_at: string;
 }
-/**
- * Management of a customer-owned Salvy number. Coverage, next charge and state are
- * billing's live read, the same values `billing.phoneManagement.list()` returns for it.
- */
-export interface SalvyPhoneManagementResponse {
+/** The connection and line identity of a live Salvy import. */
+export interface SalvyPhoneImportResponse {
   provider_connection_id: string;
   provider_number_id: string;
-  /** `suspended` while management is not serving the number; its sends then fail with `phone_service_suspended`. */
-  state: 'enabled' | 'suspended';
-  coverage: 'plan' | 'prepaid' | 'none';
-  covered_until: string | null;
-  /** Null when no charge is scheduled, for example while the balance cannot cover the fee of a number that is not serving. */
-  next_charge_at: string | null;
-  next_charge_brl: string | null;
-  /**
-   * Null while enabled. While suspended: `disabled_unpaid_month_end` (a plan restores service,
-   * otherwise the next 1st charges it once the balance covers one fee), `funding_required` (top up
-   * at least one fee) or `not_serving`. Open vocabulary: treat an unfamiliar value as not serving.
-   */
-  suspension_reason: string | null;
-  provider_status: string | null;
-  synced_at: string | null;
 }
 export interface PhoneNumberResponse {
   id: string;
@@ -3796,7 +3863,7 @@ export interface PhoneNumberResponse {
   provider_number_id: string | null;
   meta_phone_number_id: string | null;
   waba_id: string | null;
-  salvy_management?: SalvyPhoneManagementResponse | null;
+  salvy_import: SalvyPhoneImportResponse | null;
   quality_rating: PhoneQualityRating;
   messaging_tier: PhoneMessagingTier;
   messaging_limit_tier: string | null;
@@ -3883,10 +3950,26 @@ export interface PhoneNumberMetaConnectionLinkResponse {
   provider_connection_id: string | null;
 }
 export interface PhoneNumberReadResponse extends PhoneNumberResponse {
+  /**
+   * Latest stored provider timestamp from a recorded app message or a sync callback on the
+   * number’s current connection. Null until a usable provider timestamp is stored.
+   * For a number enabled for WhatsApp Business app coexistence, a sync on its current
+   * connection without a usable provider timestamp counts at arrival when Tyxter compares
+   * activity for the inactivity warning.
+   */
+  business_app_last_activity_at?: string | null;
+  /** Whether Tyxter has recorded Meta confirmation of coexistence for this number. */
+  coexistence: boolean;
   /** Live relation; display matches require an admitted candidate with a Meta phone id. */
   meta_connection_link?: PhoneNumberMetaConnectionLinkResponse | null;
   /** Current rental assessment; null only when rental policy is inapplicable. */
   renewal: PhoneRenewalSummary | null;
+  /** Last UTC day of the release month, or null while renewal remains enabled. */
+  renewal_release_date: string | null;
+}
+export interface PhoneNumberCancelRenewalResponse {
+  phone_number_id: string;
+  release_date: string;
 }
 export type ListPhoneNumbersResponse = ListResponse<PhoneNumberReadResponse>;
 export interface AvailableRegionResponse {
@@ -4237,6 +4320,7 @@ export interface MetaDiagnosticsResponse {
       | 'webhook_other_apps_present'
       | 'webhook_override_present'
       | 'health_errors'
+      | 'health_limited'
       | 'message_quality_medium'
       | 'message_quality_low'
       | 'display_name_pending'

@@ -214,7 +214,7 @@ describe('MediaResource', () => {
     expect(calls[1]?.headers).not.toHaveProperty('authorization');
   });
 
-  it('surfaces a refused upload PUT as a TyxterApiError with its code (#1873)', async () => {
+  it('surfaces a refused upload PUT as a TyxterApiError with its code', async () => {
     const { client, calls } = withMediaCapture(() =>
       jsonResponse(
         {

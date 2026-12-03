@@ -17,8 +17,6 @@ import type {
   ListLedgerEntriesResponse,
   ListPhoneRenewalsQuery,
   ListPhoneRenewalsResponse,
-  ListPhoneManagementQuery,
-  ListPhoneManagementResponse,
   ListRateCardsQuery,
   ListRateCardsResponse,
   PurchaseBillingPackageRequest,
@@ -79,9 +77,6 @@ export class BillingResource {
     list: (query: ListPhoneRenewalsQuery = {}) => this.listPhoneRenewals(query),
     /** @deprecated Read `renewal` on `phoneNumbers.retrieve()` instead. */
     retrieve: (cycleId: string) => this.retrievePhoneRenewal(cycleId),
-  };
-  readonly phoneManagement = {
-    list: (query: ListPhoneManagementQuery = {}) => this.listPhoneManagement(query),
   };
   // Subscription plans.
   readonly plans = {
@@ -169,17 +164,6 @@ export class BillingResource {
    */
   async retrievePhoneRenewal(cycleId: string): Promise<PhoneRenewalResponse> {
     return this.http.request<PhoneRenewalResponse>('GET', `/v1/billing/phone-renewals/${cycleId}`);
-  }
-
-  /** Cursor-paginated, exact-scope billing summary; never creates an enrollment. */
-  async listPhoneManagement(
-    query: ListPhoneManagementQuery = {},
-  ): Promise<ListPhoneManagementResponse> {
-    const qs = toQs({ limit: query.limit, starting_after: query.starting_after });
-    return this.http.request<ListPhoneManagementResponse>(
-      'GET',
-      `/v1/billing/phone-management${qs}`,
-    );
   }
 
   async downloadInvoice(invoiceId: string): Promise<InvoiceDownloadResponse> {

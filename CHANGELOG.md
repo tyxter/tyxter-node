@@ -5,23 +5,160 @@ on Keep a Changelog, and versions follow semver — while the package is `0.x`,
 minor bumps may carry additive surface and patch bumps are fixes only.
 
 This TypeScript / JavaScript SDK is the **canonical** Tyxter SDK. The Python
-SDK is released independently and can lag its route surface or version. Canonical cross-SDK contract checks run in the development monorepo. See README.md for the portable checks available here.
+SDK is released independently and can lag its route surface or version.
 
 Releases publish from a `sdk-js-v<version>` git tag via npm Trusted Publishing.
 A version bump alone publishes nothing.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-03
+
+This release removes methods, renames a phone field and changes how broadcasts
+from Business-app numbers are admitted, so check the entries marked **Breaking**
+before upgrading.
+
+- `InboundSharedLocation` and `InboundSharedContact`: an inbound shared location
+  or contact cards keep `type: 'unknown'`, and the content is now typed beside
+  `unknown` as `location` (`latitude`, `longitude`, `name`, `address`, `url`) and
+  `contacts` (names and phones), on message reads and on `message.received`.
+  Both read `null` once the message is redacted.
+
+- `MessageResponse.status_reason` documents a second value,
+  `awaiting_earlier_message`: a queued message waits while an earlier message to
+  the same recipient from the same sending number is not yet accepted by
+  WhatsApp, for at most 30 seconds. The field stays typed as `string`; treat its
+  values as open.
+
+- `client.phoneNumbers.disconnectFromMeta(id, { idempotencyKey })` calls
+  `POST /v1/phone-numbers/{phone_number_id}/disconnect-from-meta` and returns the
+  disconnected connection, the same shape as `client.providerConnections.delete()`.
+  It applies when the number is the only number its environment's Meta WhatsApp
+  connection serves. The phone line is untouched. It throws a `TyxterApiError`
+  with code `phone_number_meta_connection_shared` or
+  `phone_number_not_linked_to_meta` (HTTP 409) otherwise.
+
+- `client.phoneNumbers.cancelRenewal(id, { idempotencyKey })` cancels the renewal
+  of a production line rented from Tyxter and returns `{ phone_number_id,
+release_date }`. The line keeps serving until its release on the last UTC day
+  of the month. It stops counting toward the phone-number limits at once, so a
+  replacement can be ordered the same day. Phone reads add nullable
+  `renewal_release_date`. A request after 12:00 UTC on the last day gets 409
+  `phone_number_renewal_cancel_window_closed`, whose `error.details.reopens_at`
+  says when to retry. An active, verifying or disconnected rented line can be
+  cancelled; any other line gets 409 `phone_number_renewal_not_cancellable`.
+- `client.webhookEvents.listen()`: one long poll (`wait_ms` above 0) is open per
+  environment at a time. Another gets 409 `webhook_listen_already_active`, and a
+  `wait_ms: 0` poll is never refused.
+- `MetaDiagnosticsResponse` check codes add `health_limited`, a warning: Meta
+  reports the entity can send only with limits and lists no errors for it.
+
+- `InboundMessageMediaDescriptor` adds `caption?: string | null`: the text the
+  sender wrote with an inbound image, video or document, on `message.received`
+  and on message reads. It is `null` when there is none or once the message is
+  redacted, and omitted for audio and stickers.
+
+- `client.providerConnections.list()` and `client.providerConnections.retrieve()`
+  now retain connections Meta removes after this feature becomes available. They
+  show `disconnected` until you reconnect or delete them. Earlier removals stay
+  hidden. Check each connection's `status` before use. The reads add
+  `disconnection_reason` and `disconnection_initiated_by`. Both are null when Meta
+  sends no cause object. If Meta sends one, each missing, malformed or unrecognized
+  value reads as `unknown`.
+  Phone list and retrieve add nullable `business_app_last_activity_at` for the latest
+  stored provider timestamp from a recorded app message or a sync callback on the
+  number's current connection. Tyxter records contact and history sync callbacks on
+  a coexistence-enabled number's current connection even after the initial sync
+  receipt closes, and a sync without a usable provider timestamp counts at arrival
+  for the inactivity warning. The eligible phone-health sweep catches up retained
+  app messages, including those recorded before this check was introduced, before
+  deciding whether to warn.
+
+- `client.phoneNumbers.list()` and `client.phoneNumbers.retrieve()` include
+  `coexistence`, which is true for a number with recorded Meta confirmation.
+
+- `MetaOnboardingConfigResponse` gains
+  `login_options.extras.featureType: 'whatsapp_business_app_onboarding'`.
+  Pass the full `login_options` from `client.providerConnections.meta.onboarding()`
+  to `FB.login` to make the Business-app option available on your own signup page.
+
+- **Breaking:** `client.batches.create()` accepts broadcasts from otherwise eligible
+  WhatsApp senders, including Business-app numbers. When Tyxter has recorded Meta
+  confirmation that the number uses both the app and Cloud API, broadcast and individual
+  sends share a cap of 20 admissions per rolling second, checked immediately before
+  each request. For a number with recorded Meta confirmation of coexistence, Tyxter
+  releases groups of up to 10 recipients about every two seconds across that number's
+  broadcasts, so `enqueued_count` rises gradually. With a healthy queue and no other
+  work waiting on the number, allow about 34 minutes to release 10,000 recipients.
+  Queue delays or other broadcasts can extend the wait. The API no longer returns
+  `coexistence_broadcast_unsupported`, which organizations in the coexistence pilot
+  could receive before this release. Earlier failed batches still return their stored
+  `error_message` on reads.
+
+- Salvy account registration and phone import accept the deprecated
+  `continuation_terms_version` field as optional. The API ignores its value.
+
+- **Breaking:** phone responses replace `salvy_management` with required-nullable `salvy_import`.
+  For a live Salvy import it contains `provider_connection_id` and `provider_number_id`.
+  The exported type is `SalvyPhoneImportResponse`.
+
+- **Breaking:** removed `billing.phoneManagement.list()` and `billing.listPhoneManagement()`,
+  along with `ListPhoneManagementQuery`, `ListPhoneManagementResponse`,
+  `PhoneManagementCoverageResponse`, `PhoneManagementResponse`, and
+  `PhoneManagementSummary`. The updated API responds with `404 route_not_found`
+  to older SDKs that call the retired route.
+
+- `MessageEchoWebhookEnvelope` types opt-in WhatsApp Business app echo snapshots
+  with `message_id` equal to `id` and `echo.action` set to `created`, `edited`, or
+  `revoked`.
+
+- `client.sandbox.messageEchoes.create()` simulates WhatsApp Business app text echoes,
+  edits, and revokes with a sandbox key.
+
+- Message list, retrieve, and new cancel responses include `origin`. Its value
+  is `api` for outbound sends through Tyxter, `whatsapp_business_app` for
+  WhatsApp Business app echoes, and `null` for inbound messages. Older API
+  responses and stored cancel replays can omit it.
+- If Meta withheld an app echo recipient's phone, message reads return
+  `{ type: "phone_e164", id: "" }` as the unresolved recipient. Treat the empty
+  ID as unresolved.
+
+- `ProviderConnectionOperationKind` gains `meta_partner_install_recovery`: Tyxter
+  connecting a WhatsApp Business Account that Meta shared during a signup whose
+  browser never returned. No request of yours queues it; poll the connection as
+  for any other operation. An additive union value.
+
+- `providerConnections.salvy.refreshDiscovery` saves the account list and then
+  checks for new WhatsApp verification codes on live imports. Fresh production
+  requests without Salvy BYOK plan coverage return
+  `403 salvy_byok_subscription_required`. A code read can fail the accepted
+  operation after the list is stored.
+
+- `providerConnections.salvy.listNumbers` returns top-level `discovered_at`
+  with the saved read time for the page, or null before a list is stored.
+
+- `providerConnections.salvy.listNumbers` now returns `linked` and
+  `linked_project_id` on each item. The project ID is disclosed only within
+  the caller's organization. `imported_phone_number_id` is populated for a live
+  import of the listed resource through the current connection when all holders
+  are within the caller's organization. If any holder is outside your organization,
+  both IDs are null even when the line has a live import through this connection.
+
+- Public API responses for `402 plan_phone_limit_reached`,
+  `403 salvy_byok_subscription_required`, and `503 salvy_byok_unavailable` now
+  carry the `error.feedback` pointer. Read it at `TyxterApiError.rawBody.feedback`.
+  This API behavior change uses the existing SDK error handling.
+
 ## [0.13.0] — 2026-11-18
 
 ### Fixed
 
 - Provider-connection methods percent-encode connection IDs once in request paths,
-  preserving Salvy and Meta action suffixes and list query parameters. Refs #1002.
+  preserving Salvy and Meta action suffixes and list query parameters.
 - `verifyWebhookSignature` now returns `false` for a signature that contains a
   non-ASCII character and has the same character count as the digest. It used
   to throw a `RangeError`, so a crafted `Tyxter-Webhook-Signature` header could turn a
-  webhook handler's rejection into an unhandled error. Refs #1924.
+  webhook handler's rejection into an unhandled error.
 - `media.upload` now throws a `TyxterApiError` when the upload PUT is refused
   with the standard error envelope, so callers can branch on `code`
   (`media_blob_too_large`, `media_blob_content_type_mismatch`,
@@ -29,49 +166,48 @@ A version bump alone publishes nothing.
   a plain `Error` that kept only the HTTP status. `TyxterApiError` extends
   `Error`, and a refusal without an envelope still throws the old
   `Media upload failed with HTTP <status>.` message. The Python SDK is not
-  updated here. Refs #1873.
+  updated here.
 
 ### Added
 
 - Optional `WebhookEventEnvelope.source_event_id` matches the same source's listen
   `payload.id` across endpoints and retries. Historical snapshots and endpoint probes
-  omit it; existing `id` remains the delivery identity. Refs #1919.
+  omit it; existing `id` remains the delivery identity.
 
 - `InteractiveMessagePayload` gains the `cta_url` link-button arm, exported as
   `InteractiveCtaUrlMessagePayload`: send it with `whatsapp.sendInteractive`
   or `WhatsAppMessage.interactive`. It needs an open 24-hour customer-service
-  window, like every free-form WhatsApp message. Refs #1948.
+  window, like every free-form WhatsApp message.
 - Phone list/retrieve type optional nullable `meta_connection_link` with
   `PhoneNumberMetaConnectionLinkResponse`. Live states are `linked`, `unlinked`,
   `connected_elsewhere` and `none`; display candidates share connection-side
-  Meta-id and BYON/Salvy admission. Writes and stored replays omit it. Refs #1853.
+  Meta-id and BYON/Salvy admission. Writes and stored replays omit it.
 
 - Message reads and batch failure exports expose nullable `error_doc_url` for
-  registered failures and retained guard reasons. Refs #1748.
+  registered failures and retained guard reasons.
 
 - Optional `error.doc_url` on error wire types and `TyxterApiError.docUrl` expose
   the server-supplied documentation link on recipient and sender marketing guard
-  refusals. Older responses leave the view undefined. Refs #1748.
+  refusals. Older responses leave the view undefined.
 
 - `MetaPhoneNumberAlreadyConnectedDetails` and optional
   `TyxterApiError.connectedPhoneHolder` expose the three same-organization holder
   ids on `meta_phone_number_already_connected` when supplied. Cross-organization
   and promoting-write race refusals omit details; async operation failures remain
-  code-only. The Python SDK is not updated here. Refs #1853.
+  code-only. The Python SDK is not updated here.
 
 - `ProviderConnectionResponse.phone_number_link` and `ProviderConnectionPhoneNumberLink`
   expose current same-organization phone linkage on connection list/retrieve reads:
   linked, connected_elsewhere, unlinked, rented_elsewhere or missing, with the relevant
   nullable ids. Writes/admission receipts and replays omit it; older APIs may omit it.
-  The Python SDK is released separately and is not updated here. Refs #1853.
+  The Python SDK is released separately and is not updated here.
 
 - `PhoneNumberMetaSendHealthResponse` and the required-nullable
   `PhoneNumberResponse.meta_send_health` field expose Meta's observed send-health
-  evidence, including its provider explanation and observation time. Refs #1837.
+  evidence, including its provider explanation and observation time.
 - `phoneNumbers.retrieveRentalContract(id)` reads the phone's rental approval record
   and today's terms, including during credit exhaustion. Its typed
   `PhoneRentalContractResponse` distinguishes recorded, unrecorded and not-applicable rentals.
-  Refs #1643.
 
 ### Deprecated
 
@@ -84,7 +220,6 @@ A version bump alone publishes nothing.
   `start_at: 'oldest'` to replay the retained window (about 30 days). The methods and the
   field keep working; a session a production key passes is still validated, and sandbox keys
   ignore it. No removal date is set.
-  Refs #1903.
 
 ## [0.12.0] — 2026-11-06
 
@@ -97,7 +232,7 @@ A version bump alone publishes nothing.
   account through Embedded Signup (`POST /v1/provider-connections/meta/oauth`,
   `providerConnections.meta.exchangeOAuth()` / `exchangeMetaOAuthCode()`) or a hosted
   `metaSignupSessions` session, and replace an existing connection's credential by
-  sending a fresh Embedded Signup code to `exchangeOAuth()`. Refs #1599.
+  sending a fresh Embedded Signup code to `exchangeOAuth()`.
 
 ### Added
 
@@ -109,7 +244,7 @@ A version bump alone publishes nothing.
   `check_accepted`, `checked_trace_id` and the `connection_unavailable` capability
   reason. Suspension checks distinguish policy suspension, re-onboarding and
   unrecognized account markers. The sandbox offers 37 diagnostic scenarios, including
-  `meta_send_refused` and `message_quality_medium`. Refs #1277, #1770.
+  `meta_send_refused` and `message_quality_medium`.
 - Diagnostics answers include live `display_name` and `account_review` checks.
   Unapproved display-name statuses `PENDING_REVIEW`, `DECLINED`, `EXPIRED`, `NONE` and
   `NON_EXISTS` are warnings and change no capability. Meta has returned `NON_EXISTS` in
@@ -118,13 +253,13 @@ A version bump alone publishes nothing.
   sends for them. `REJECTED` is a blocker that makes diagnostics `can_send: false` with
   reason `meta_send_blocked`; Tyxter's send path is unchanged. Sandbox scenarios force
   these check codes; the missing-name scenario uses `NONE`. An answer stored by an
-  earlier check may lack these checks until a new check completes. Refs #1770, #1787.
+  earlier check may lack these checks until a new check completes.
 - Diagnostics answer `can_use_flows: false` with reason `medium_message_quality` for
   numbers with Meta quality rating YELLOW (medium), following Meta's high-quality
   prerequisite for Flows. The `message_quality` check stays a warning and raises no
   feedback pointer. Flows and send routes are unchanged. The `message_quality_medium`
   sandbox scenario forces this result. An answer stored by an earlier check can still
-  show `true` until a new check completes. Refs #1770.
+  show `true` until a new check completes.
 - Diagnostics answers expose Meta's Official Business Account request state in
   `phone.facts.official_business_account` when Meta returns an object. Group
   capability uses `oba_status` first and the undocumented `is_official_business_account`
@@ -132,43 +267,42 @@ A version bump alone publishes nothing.
   in `can_create_groups.missing`. An answer stored by an earlier check may omit the
   object and list `phone.is_official_business_account` as missing until a new check
   completes; both missing-fact values are accepted. The boolean fact remains available,
-  and the sandbox non-OBA refusal is unchanged. Refs #1770.
+  and the sandbox non-OBA refusal is unchanged.
 - WhatsApp Business group messages: `whatsapp_group` on `MessageIdentity` and on the
   WhatsApp `recipient` (`WhatsAppRecipientIdentity`, with the exported
   `WhatsAppGroupRecipientIdentity` type), so `messages.create()` can send to an active
   group from the phone number that hosts it. Participant replies arrive as
   `group.message_received`, typed by `GroupMessageReceivedWebhookData` and
   `GroupMessageReceivedWebhookEnvelope`. `sandbox.inboundMessages.create()` accepts an
-  optional `group_id` to simulate a participant reply in that group. Refs #1469.
+  optional `group_id` to simulate a participant reply in that group.
 - Optional `idempotencyKey` on ten methods whose routes now accept `Idempotency-Key`:
   `aiAgents.update()`, `apiKeys.rename()`, `automations.update()`,
   `automations.cancelRun()`, `llm.updateRoute()`, `messages.requestTranscription()`,
   `messages.typing()` (`TypingIndicatorOptions`), `sandbox.templates.setStatus()`,
   `templates.estimateCost()` and `webhookEvents.createListenSession()`. Existing calls
   are unchanged. A keyed `requestTranscription()` response, and its replay, carries
-  `text: null`; `retrieveTranscription()` returns the text. Refs #1191.
+  `text: null`; `retrieveTranscription()` returns the text.
 - `CreditBalanceExhaustedDetails` on `TyxterWireErrorBody.details`: a
   `402 credit_balance_exhausted` error carries `top_up_url` (the organization's billing
   page) and `reachable_routes` (the `method` and `path` of each public route that still
   answers while credit is exhausted) in `TyxterApiError.rawBody.details`. Status, code
   and message are unchanged; the legacy `details` and `body` views keep their shape.
-  Refs #1239.
 - Optional `animated` on `InboundMessageMediaDescriptor` (`media` from
   `messages.retrieve()` and `content.media` on `GroupMessageReceivedWebhookData`): for a
   `sticker`, `true` when animated and `false` when static. It is omitted for other kinds
-  and when Meta sent no signal. Refs #1335.
+  and when Meta sent no signal.
 - `'syncing'` on `ProjectProfileMetaSyncResponse.status` (`profile.meta_sync` on
   project responses): a requested WhatsApp profile sync is queued or running in a
-  Tyxter worker, and the other fields keep the last result. Refs #1537.
+  Tyxter worker, and the other fields keep the last result.
 - Optional `held_event_count` and nullable `oldest_held_event_at` on webhook endpoint
   create, list, get, update, signing-secret rotation and delete responses. They report
   the number of pending events currently held and the oldest held event's creation
-  time; current reads emit `0` and `null` when none are held. Refs #1601.
+  time; current reads emit `0` and `null` when none are held.
 - `ServiceWindowRequiredDetails` and `TyxterApiError.serviceWindow` for typed
   `service_window_required` evidence when supplied by the server: `reason`
   (`no_inbound`, `window_expired`, or `recipient_ambiguous`) and nullable
   `last_inbound_at`. The complete response stays in `rawBody`; legacy error views
-  retain their shape. Refs #1366.
+  retain their shape.
 - Optional nullable `operation` on `ProviderConnectionResponse` (`kind`, `state`,
   `error_code`, `updated_at`), with the `ProviderConnectionOperation`,
   `ProviderConnectionOperationKind` and `ProviderConnectionOperationErrorCode`
@@ -184,12 +318,12 @@ A version bump alone publishes nothing.
   `ProviderConnectionOperationErrorCode`: the stable code the same route answered
   synchronously before its provider call moved to a worker, such as
   `whatsapp_credentials_invalid`, `meta_oauth_exchange_failed`,
-  `meta_payment_method_required` or `agentic_provider_unavailable`. Refs #1537.
+  `meta_payment_method_required` or `agentic_provider_unavailable`.
 
 ### Changed
 
 - Release WhatsApp Business groups without the beta designation in SDK type
-  documentation. Eligibility, limits and API contracts are unchanged. Refs #1214.
+  documentation. Eligibility, limits and API contracts are unchanged.
 - From the next groups eligibility check, Meta's documented Official Business Account status
   (`official_business_account.oba_status`) decides the OBA fact before the undocumented
   `is_official_business_account` boolean. `APPROVED` counts as OBA; `NOT_STARTED`, `PENDING`
@@ -198,7 +332,6 @@ A version bump alone publishes nothing.
   `group_phone_number_not_eligible` where a missing boolean previously yielded `unknown`
   and admitted creation when the other eligibility facts passed. A status that conflicts
   with the boolean follows the status. The response shape and reasons are unchanged.
-  Refs #1770.
 - `providerConnections.exchangeMetaOAuthCode()`
   (`POST /v1/provider-connections/meta/oauth`) now resolves with `202` and the
   connection carrying a queued `operation` of kind `meta_oauth_exchange`, instead of
@@ -213,7 +346,7 @@ A version bump alone publishes nothing.
   reject. The same code sent again while its exchange is queued resolves with
   that exchange's connection. Display-name `warnings` now come only for a
   `display_name` the request supplied, not for the WhatsApp Business Account name
-  read from Meta. Refs #1537.
+  read from Meta.
 - `providerConnections.completeMetaRegistration()`
   (`POST /v1/provider-connections/{id}/meta/complete-registration`, also
   `providerConnections.meta.completeRegistration()`) now resolves with `202` and
@@ -231,15 +364,15 @@ A version bump alone publishes nothing.
   while a completion is queued resolves with that queued one. The response
   carries display-name `warnings` for a name the customer chose, and none for a
   placeholder name that the worker replaces with the WhatsApp Business Account
-  name. Refs #1537.
+  name.
 - `metaSignupSessions.retrieve()` (`GET /v1/meta-signup-sessions/{session_id}`)
   can report `processing` for up to about 16 minutes past `expires_at`, instead
   of about 10: a hosted completion claimed before `expires_at` now finishes in a
   Tyxter worker, bounded by that worker's fifteen-minute limit. The shape is
-  unchanged. Refs #1537.
+  unchanged.
 - `metaSignupSessions.create()` now answers `meta_signup_session_pending` ahead of
   `meta_signup_connection_exists` when both apply. A pending connection with no
-  credential and no queued operation no longer blocks create. Refs #1537.
+  credential and no queued operation no longer blocks create.
 
 ## [0.11.1] — 2026-10-16
 
@@ -260,17 +393,17 @@ A version bump alone publishes nothing.
 - Optional nullable `current_month_payment_status`, `service_state` and `disable_at`
   on `billing.phoneManagement.list()` rows, plus `summary.next_charge_brl` for the
   exact total due at `summary.next_charge_at`. Existing coverage fields retain their
-  meanings; charged `prepaid` coverage alone does not prove payment. Refs #1011.
+  meanings; charged `prepaid` coverage alone does not prove payment.
 - Nullable `rejection_code` and `rejection_details` on `FlowResponse`, typed by the
   exported `FlowRejectionCode` (`meta_account_integrity`, `meta_validation_errors`,
   `meta_permission_denied`, `provider_rejected`, `provider_not_configured`) and
   `FlowRejectionDetails` (provider code and subcode, `diagnostics_status`,
   `account_health` and `validation_errors`). Branch on the stable code; never parse the
-  unchanged `rejection_reason`. Historical records have null diagnostics. Refs #996.
+  unchanged `rejection_reason`. Historical records have null diagnostics.
 - Optional `channels.agentic_payments.platform_default` on `providerConnections.status()`
   (`configured`, `active`, `kyc`): managed app configuration, stored-row ownership and
   production KYC eligibility. A disconnected slot can recover on first agentic use;
-  availability alone is not connected readiness. Refs #999.
+  availability alone is not connected readiness.
 
 ### Fixed
 
@@ -280,7 +413,7 @@ A version bump alone publishes nothing.
   `billing.phoneManagement.list()`. They used to keep the values written at import, so a
   number disabled for non-payment still read `enabled` with `plan` coverage. The shape is
   unchanged; `suspension_reason` now carries `disabled_unpaid_month_end`,
-  `funding_required` or `not_serving`. Refs #1002.
+  `funding_required` or `not_serving`.
 
 ## [0.10.0] — 2026-10-14
 
@@ -296,13 +429,13 @@ A version bump alone publishes nothing.
   or admin to approve it through its `approval_url`, and nothing is rented or charged before
   then. In sandbox an order is approved when it is created and provisions a simulated number. A replay
   of the same idempotency key returns the order as it was created; read the order for its
-  current status. Refs #1361.
+  current status.
 - Readonly `TyxterApiError.rentalOrder` and the exported
   `PhoneNumberRentalApprovalRequiredDetails` type. On a
   `409 phone_number_rental_approval_required` error, `rentalOrder` holds the order from
   `error.details.order`: its `id`, the `approval_url` to hand to an organization owner or
   admin, and its `expires_at`. It is `undefined` on every other error, and
-  `TyxterApiError.details` is unchanged. Refs #1361.
+  `TyxterApiError.details` is unchanged.
 
 ### Changed
 
@@ -325,13 +458,11 @@ A version bump alone publishes nothing.
   - Renewal history from `billing.phoneRenewals` reports `renewal_warning_48h_at` and
     `renewal_warning_24h_at` as `null`.
 
-  Refs #1401.
-
 - Automatic top-up `enabled`, read by `billing.autoTopup.retrieve()`, now changes without a
   write of yours: a failed automatic top-up turns it `false`. `billing.paymentMethods.save` and
   `billing.paymentMethods.setDefault` turn back on only a configuration a failure turned off,
   pointed at that card; `billing.autoTopup.update` with `enabled: true` turns it on as well.
-  None of these charges immediately. Refs #1403.
+  None of these charges immediately.
 
 ### Deprecated
 
@@ -339,7 +470,7 @@ A version bump alone publishes nothing.
   `billing.retrievePhoneRenewal` (`GET /v1/billing/phone-renewals` and
   `GET /v1/billing/phone-renewals/{cycle_id}`). They keep returning the renewal cycles recorded
   by the retired prepaid design; no new cycle is recorded. Read the `renewal` field on phone
-  numbers instead. No removal date is set. Refs #1401.
+  numbers instead. No removal date is set.
 
 ### Fixed
 
@@ -347,7 +478,7 @@ A version bump alone publishes nothing.
   `completeSalvyRegistration` URL-encode the phone id as one path segment, as
   `retrieveOrder` already did. Tyxter phone ids contain no reserved characters, so requests
   for real ids are unchanged; an id containing `/`, `?` or `#` no longer reaches a different
-  route. Refs #1401.
+  route.
 
 ## [0.9.0] — 2026-10-06
 
@@ -370,7 +501,6 @@ A version bump alone publishes nothing.
   and sending-phone quality ratio. Linked phones share portfolio usage but can
   report different estimates when quality differs. This quality-aware change adds
   no fields to public phone reads; additional dashboard pacing fields remain BFF-only.
-  Refs #951.
 
 ### Deprecated
 
@@ -384,41 +514,39 @@ A version bump alone publishes nothing.
 - Beta WhatsApp Business groups eligibility read: `groups.retrieveEligibility`
   (`GET /v1/groups/eligibility`, scope `groups:read`) and the `GroupEligibilityResponse` type.
   It answers from Tyxter without reaching Meta. WhatsApp Business groups are business-owned groups
-  created through Meta's Groups API, never personal WhatsApp groups. Refs #1214.
+  created through Meta's Groups API, never personal WhatsApp groups.
 
 - Beta WhatsApp Business groups eligibility check: `groups.createEligibilityCheck`
   (`POST /v1/groups/eligibility-checks`, scope `groups:write`, optional `idempotencyKey`). It
   returns 202 with the stored answer and a new `check_requested_at`; a Tyxter worker reads the
-  facts from Meta afterwards, and `groups.retrieveEligibility` shows the result. Refs #1214.
+  facts from Meta afterwards, and `groups.retrieveEligibility` shows the result.
 
 - Beta WhatsApp Business group create: `groups.create` (`POST /v1/groups`, scope `groups:write`,
   optional `idempotencyKey`) and the `GroupResponse` type. It returns 202 with the group as
   `pending`; a new group stays `pending` until a Tyxter worker resolves its create outcome, and a
   create the worker finds it cannot send (for example the number was released meanwhile) ends `failed`
-  with a `failure.code` saying why. Refs #1214.
+  with a `failure.code` saying why.
 
 - Beta WhatsApp Business group list: `groups.list` (`GET /v1/groups`, scope `groups:read`) with
   cursor pagination and optional `phone_number_id` and `status` filters, and the
-  `ListGroupsResponse` type. Refs #1214.
+  `ListGroupsResponse` type.
 
 - Beta WhatsApp Business group webhook types: `GroupWebhookData` / `GroupWebhookEnvelope` for
   `group.created`, `group.create_failed`, `group.deleted`, `group.delete_failed`,
   `group.invite_link_reset` and `group.invite_link_reset_failed`, and
   `GroupParticipantWebhookData` / `GroupParticipantWebhookEnvelope` for
   `group.participant_joined` and `group.participant_removed` (`initiated_by` on a removal only).
-  Refs #1214.
 
 - Beta WhatsApp Business group retrieve: `groups.retrieve` (`GET /v1/groups/:group_id`, scope
   `groups:read`). The id is percent-encoded into the path, so a personal WhatsApp group invite
   link or app group id returns `422 personal_whatsapp_group_not_supported`; any other unknown id
   returns `404 group_not_found`.
-  Refs #1214.
 
 - Beta WhatsApp Business group delete: `groups.delete` (`DELETE /v1/groups/:group_id`, scope
   `groups:write`, optional `idempotencyKey`). It returns 202 with the group: an `active` group as
   `deleting` (a Tyxter worker then deletes it), a `failed` group as `deleted`, and a `deleting` or
   `deleted` group unchanged; a `pending` group returns `409 group_not_active`. It keeps working
-  when the `groups` feature family is disabled. Refs #1214.
+  when the `groups` feature family is disabled.
 
 - Beta WhatsApp Business group invite-link reset: `groups.resetInviteLink`
   (`POST /v1/groups/:group_id/invite-link/reset`, scope `groups:write`, optional `idempotencyKey`).
@@ -428,27 +556,27 @@ A version bump alone publishes nothing.
   sent when the delete is accepted is not sent (reset again if the delete is refused). Any other
   status returns `409 group_not_active`; a same-key retry never resets again. A new request
   while a reset worker is running returns `409 group_invite_link_reset_in_progress`; retry after
-  it finishes. A queued reset can still be superseded before a worker starts it. Refs #1214.
+  it finishes. A queued reset can still be superseded before a worker starts it.
 
 - Beta WhatsApp Business group participants: `GroupResponse` gains `participants` (each `wa_id`
   and `joined_at`) and `participant_count`, the current members Tyxter recorded from Meta's
-  participant events (sandbox: the simulation below); a `deleted` group lists none. Refs #1214.
+  participant events (sandbox: the simulation below); a `deleted` group lists none.
 
 - Beta sandbox participant simulation: `sandbox.groups.simulateParticipant`
   (`POST /v1/sandbox/groups/:group_id/participants`, scope `groups:write`, sandbox keys only,
   optional `idempotencyKey`). It simulates a participant joining (`join`) or leaving (`remove`) an
   `active` group and returns 200 with the group; a join of a current member or a removal of a
   non-member changes nothing, so a retry never records the fact twice. A ninth joined participant
-  returns `409 group_participant_limit_reached`. Refs #1214.
+  returns `409 group_participant_limit_reached`.
 
-- `client.payments.cancel(id, { idempotencyKey })` queues merchant hosted-checkout cancellation and returns the current payment; a keyed replay returns the original receipt, so retrieve or poll for provider confirmation. Transparent Pix returns `payment_cancellation_unsupported` with feedback. Refs #1225.
+- `client.payments.cancel(id, { idempotencyKey })` queues merchant hosted-checkout cancellation and returns the current payment; a keyed replay returns the original receipt, so retrieve or poll for provider confirmation. Transparent Pix returns `payment_cancellation_unsupported` with feedback.
 
 - `billing.balance()` returns `held_brl`, the credit held by outstanding production holds and
   already deducted from `balance_brl`. `billing.listLedger()` entries are now typed as
   `LedgerEntryResponse` (previously untyped JSON objects): `type` adds `hold` and `release` for
   payment completion fees, `source_type` adds `payment_fee_hold` (also accepted as a filter), and
   every entry has nullable `payment_fee` (`payment_object`, `payment_id`, `reservation_id`). Only
-  `debit` entries are spend. Refs #1211.
+  `debit` entries are spend.
 
 - `PaymentResponse` and `AgenticPaymentResponse` carry optional `fees` (type `PaymentFees`) on
   create, retrieve, list and every other route that returns a payment: `simulated` (sandbox),
@@ -459,7 +587,7 @@ A version bump alone publishes nothing.
   version that did not charge them). An `Idempotency-Key` replay (creation, request approval, the
   sandbox status route or cancel) returns its stored response, with `fees` as at the original
   call, so read the payment for the current state; the key is absent only on such a replay whose
-  response was stored before the field existed. Refs #1211.
+  response was stored before the field existed.
 
 - Message read senders and newly rendered `message.*` webhook data now include nullable
   `profile_name`, the captured customer WhatsApp profile name for resolved inbound WhatsApp
@@ -491,7 +619,7 @@ A version bump alone publishes nothing.
 - Optional `TyxterErrorBody.retryable` and readonly `TyxterApiError.retryable`
   expose the `false` stop hint for `402 credit_balance_exhausted`. Stop automatic
   retries until credit recovery; legacy omission remains `undefined`. The SDK
-  does not add retries or a recovery timer. Refs #861.
+  does not add retries or a recovery timer.
 
 ## [0.8.0] — 2026-09-01
 

@@ -5,9 +5,11 @@ import type {
   MetaDiagnosticsResponse,
   CompleteSalvyPhoneRegistrationRequest,
   CreatePhoneNumberOrderRequest,
+  DeleteProviderConnectionResponse,
   ImportSalvyPhoneNumberRequest,
   ListAvailableRegionsResponse,
   ListPhoneNumbersResponse,
+  PhoneNumberCancelRenewalResponse,
   PhoneNumberOrderResponse,
   PhoneRentalContractResponse,
   PhoneNumberResponse,
@@ -67,8 +69,12 @@ export class PhoneNumbersResource {
   }
 
   /**
-   * Sandbox: 202 with a simulated number. Production rents nothing: the request
-   * creates a rental order and rejects with `TyxterApiError` 409
+   * Sandbox returns 202 with a simulated number. Production creates an order
+   * for a WhatsApp-only line rented from Tyxter without starting the rental.
+   * The line works only through Meta’s Cloud API and supports no regular SMS, voice calls or
+   * mobile data. Its only SMS is the WhatsApp verification code, shown in the dashboard. The
+   * WhatsApp and WhatsApp Business phone apps are unsupported.
+   * The request rejects with `TyxterApiError` 409
    * `phone_number_rental_approval_required`, whose `rentalOrder` holds the
    * order's `id`, `approval_url` and `expires_at`. Hand `approval_url` to an
    * organization owner or admin, then poll `retrieveOrder(rentalOrder.id)`; do
@@ -91,8 +97,12 @@ export class PhoneNumbersResource {
   }
 
   /**
-   * 201 — asks to rent one Tyxter-provisioned number. In production the order
-   * awaits an owner or admin at its `approval_url` and nothing is charged until
+   * Returns 201 for a rental order. In production the order is for a
+   * WhatsApp-only line rented from Tyxter.
+   * The line works only through Meta’s Cloud API and supports no regular SMS, voice calls or
+   * mobile data. Its only SMS is the WhatsApp verification code, shown in the dashboard. The
+   * WhatsApp and WhatsApp Business phone apps are unsupported.
+   * The order awaits an owner or admin at its `approval_url` and nothing is charged until
    * they approve; in sandbox it is approved on creation. A replayed
    * `idempotencyKey` returns the order as it was created: call `retrieveOrder`
    * for its current status.
@@ -158,8 +168,12 @@ export class PhoneNumbersResource {
   }
 
   /**
-   * Flips the number to `disconnected`. Disconnecting does not end a rental: a Tyxter-rented
-   * number keeps billing until `release`.
+   * Disconnect a number from Tyxter. Marks an eligible record `disconnected` and emits
+   * `phone_number.disconnected`. Makes no Meta call, does not free the number for WhatsApp
+   * onboarding elsewhere, and does not end a rental. To free it for WhatsApp onboarding, use
+   * `disconnectFromMeta`. For an active, verifying or disconnected line rented from Tyxter, use
+   * `cancelRenewal`. If a failed record still holds the line, contact support
+   * through `POST /v1/feedback` with its phone number id.
    */
   async disconnect(id: string): Promise<PhoneNumberResponse> {
     return this.http.request<PhoneNumberResponse>(
@@ -168,7 +182,7 @@ export class PhoneNumbersResource {
     );
   }
 
-  /** Ends optional customer-Salvy management and keeps this same BYON phone. */
+  /** Ends the Salvy import link and keeps the same BYON phone. */
   async convertToByon(id: string, idempotencyKey: string): Promise<PhoneNumberResponse> {
     return this.http.request<PhoneNumberResponse>(
       'POST',
@@ -178,7 +192,14 @@ export class PhoneNumbersResource {
     );
   }
 
-  /** 202 — Salvy phones go release_requested → released via the worker; BYON releases directly. */
+  /**
+   * 202 — A line you own is released in Tyxter immediately. For a line imported from your Salvy
+   * account, this ends the import link and leaves the line in your Salvy account. The worker
+   * releases sandbox rentals. A held production WhatsApp-only line rented from Tyxter returns
+   * 409 `phone_number_rental_action_required`. Use `cancelRenewal` while it is active, verifying
+   * or disconnected. If a failed record still holds the line, contact support through
+   * `POST /v1/feedback` with its phone number id.
+   */
   async release(
     id: string,
     options: { idempotencyKey?: string } = {},
@@ -190,6 +211,44 @@ export class PhoneNumbersResource {
       `/v1/phone-numbers/${encodeURIComponent(id)}/release`,
       undefined,
       headers,
+    );
+  }
+
+  /**
+   * Stops future monthly charges and schedules release at the end of this UTC month. The line
+   * stops counting toward the phone-number limits at once, so a replacement can be ordered.
+   */
+  async cancelRenewal(
+    id: string,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<PhoneNumberCancelRenewalResponse> {
+    return this.http.request(
+      'POST',
+      `/v1/phone-numbers/${encodeURIComponent(id)}/cancel-renewal`,
+      undefined,
+      options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {},
+    );
+  }
+
+  /**
+   * Disconnect a number from Meta (WhatsApp), for any line source. Applies when the number is the
+   * only number its environment's Meta WhatsApp connection serves: disconnects that connection,
+   * frees the number for WhatsApp onboarding elsewhere and returns the disconnected connection, as
+   * `providerConnections.delete` does. The phone line is untouched: a line rented from Tyxter
+   * stays active and billed, and can connect to WhatsApp again with Embedded Signup. Makes no Meta
+   * call. Requires `provider_connections:write`. A number that shares the connection returns 409
+   * `phone_number_meta_connection_shared`; one with no Meta connection of its own returns 409
+   * `phone_number_not_linked_to_meta`.
+   */
+  async disconnectFromMeta(
+    id: string,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<DeleteProviderConnectionResponse> {
+    return this.http.request(
+      'POST',
+      `/v1/phone-numbers/${encodeURIComponent(id)}/disconnect-from-meta`,
+      undefined,
+      options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {},
     );
   }
 

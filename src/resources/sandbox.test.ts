@@ -87,7 +87,7 @@ describe('SandboxResource', () => {
     expect(calls[0]?.method).toBe('POST');
   });
 
-  it('POSTs an unsupported/unknown inbound simulation with its provider_type block (#686)', async () => {
+  it('POSTs an unsupported/unknown inbound simulation with its provider_type block', async () => {
     const { client, calls } = withCapture();
     await client.sandbox.inboundMessages.create({
       from: '+5511999990000',
@@ -109,6 +109,22 @@ describe('SandboxResource', () => {
       type: 'unknown',
     });
     expect(JSON.parse(calls[1]?.body ?? '{}')).toMatchObject({ type: 'unknown' });
+  });
+
+  it('posts a sandbox echo action with the retry and trace headers', async () => {
+    const { client, calls } = withCapture({ message_id: 'msg_echo' });
+    const body = { action: 'edited', message_id: 'msg_echo', text: { body: 'After' } } as const;
+    const result = await client.sandbox.messageEchoes.create(body, {
+      idempotencyKey: 'echo-edit',
+      traceId: 'trc_echo',
+    });
+    expect(result).toEqual({ message_id: 'msg_echo' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://test/v1/sandbox/message-echoes',
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'idempotency-key': 'echo-edit', 'tyxter-trace-id': 'trc_echo' },
+    });
   });
 
   it('POSTs /v1/sandbox/templates/:id/status', async () => {
@@ -152,7 +168,7 @@ describe('SandboxResource', () => {
     expect(calls[0]?.headers['tyxter-trace-id']).toBeUndefined();
   });
 
-  it('POSTs /v1/sandbox/groups/:id/participants with encoded id, body and Idempotency-Key (#1214)', async () => {
+  it('POSTs /v1/sandbox/groups/:id/participants with encoded id, body and Idempotency-Key', async () => {
     const { client, calls } = withCapture({ id: 'grp_1', object: 'group', participant_count: 1 });
     const result = await client.sandbox.groups.simulateParticipant(
       'grp 1',

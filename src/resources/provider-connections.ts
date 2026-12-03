@@ -6,6 +6,7 @@ import type {
   ListProviderConnectionsResponse,
   ListSalvyNumbersResponse,
   MetaOnboardingConfigResponse,
+  ProviderConnectionReadResponse,
   ProviderConnectionResponse,
   ProviderConnectionStatusResponse,
   RegisterSalvyConnectionRequest,
@@ -179,8 +180,8 @@ export class ProviderConnectionsResource {
    * such as `exchangeMetaOAuthCode` or `completeMetaRegistration`; poll it until
    * that operation is no longer `queued`.
    */
-  async retrieve(connectionId: string): Promise<ProviderConnectionResponse> {
-    return this.http.request<ProviderConnectionResponse>(
+  async retrieve(connectionId: string): Promise<ProviderConnectionReadResponse> {
+    return this.http.request<ProviderConnectionReadResponse>(
       'GET',
       `/v1/provider-connections/${encodeURIComponent(connectionId)}`,
     );

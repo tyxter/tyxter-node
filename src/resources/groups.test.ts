@@ -24,7 +24,7 @@ function clientAnswering(status: number, body: unknown) {
   return { client, calls, inits };
 }
 
-describe('GroupsResource (WhatsApp Business groups, beta, #1214)', () => {
+describe('GroupsResource (WhatsApp Business groups, beta)', () => {
   it('reads eligibility with the phone_number_id query parameter', async () => {
     const answer = {
       object: 'group_eligibility',

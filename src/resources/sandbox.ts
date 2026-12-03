@@ -5,6 +5,8 @@ import type {
   PaymentResponse,
   SandboxLLMFailureRequest,
   SandboxLLMFailureResponse,
+  SandboxMessageEchoRequest,
+  SandboxMessageEchoResponse,
   SandboxPaymentStatusRequest,
   SandboxQuickstartResponse,
   SandboxTemplateStatusRequest,
@@ -25,6 +27,25 @@ export class SandboxInboundMessagesResource {
     return this.http.request<MessageResponse>(
       'POST',
       '/v1/sandbox/inbound-messages',
+      input,
+      headers,
+    );
+  }
+}
+
+class SandboxMessageEchoesResource {
+  constructor(private readonly http: HttpClient) {}
+
+  async create(
+    input: SandboxMessageEchoRequest,
+    options: { idempotencyKey?: string; traceId?: string } = {},
+  ): Promise<SandboxMessageEchoResponse> {
+    const headers: Record<string, string> = {};
+    if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+    if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
+    return this.http.request<SandboxMessageEchoResponse>(
+      'POST',
+      '/v1/sandbox/message-echoes',
       input,
       headers,
     );
@@ -128,6 +149,7 @@ export class SandboxLLMResource {
 
 export class SandboxResource {
   readonly inboundMessages: SandboxInboundMessagesResource;
+  readonly messageEchoes: SandboxMessageEchoesResource;
   readonly templates: SandboxTemplatesResource;
   readonly payments: SandboxPaymentsResource;
   readonly llm: SandboxLLMResource;
@@ -135,6 +157,7 @@ export class SandboxResource {
 
   constructor(private readonly http: HttpClient) {
     this.inboundMessages = new SandboxInboundMessagesResource(http);
+    this.messageEchoes = new SandboxMessageEchoesResource(http);
     this.templates = new SandboxTemplatesResource(http);
     this.payments = new SandboxPaymentsResource(http);
     this.llm = new SandboxLLMResource(http);

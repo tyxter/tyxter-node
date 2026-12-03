@@ -19,7 +19,7 @@ function withErrorResponse(status: number, body: unknown) {
 
 describe('TyxterApiError', () => {
   it.each([undefined, 'https://tyxter.com/docs/errors#guard-identical-content'])(
-    'preserves optional doc_url through the client and exposes docUrl (#1748): %s',
+    'preserves optional doc_url through the client and exposes docUrl: %s',
     async (doc_url) => {
       const body = {
         type: 'validation_error' as const,
@@ -42,7 +42,7 @@ describe('TyxterApiError', () => {
       expect(error.body).not.toHaveProperty('details');
     },
   );
-  it('exposes a connected phone holder only for its code and details variant (#1853)', async () => {
+  it('exposes a connected phone holder only for its code and details variant', async () => {
     const holder = {
       project_id: 'prj_holder',
       environment_id: 'env_holder',
@@ -249,7 +249,7 @@ describe('TyxterApiError', () => {
     }
   });
 
-  it('exposes the rental order of an approval-required 409 and keeps the legacy views (#1361)', async () => {
+  it('exposes the rental order of an approval-required 409 and keeps the legacy views', async () => {
     const order = {
       id: 'pno_1',
       approval_url: 'https://app.tyxter.test/phone-number-orders/approve?order_id=pno_1',
@@ -329,7 +329,7 @@ describe('TyxterApiError', () => {
   });
 
   it('parses the unmatched-route 404 envelope, discovery pointer included', async () => {
-    // #689: an integrating agent that guesses a path used to get NestJS's raw
+    // an integrating agent that guesses a path used to get NestJS's raw
     // `{message,error,statusCode}` body, which `parseApiError` cannot recognize —
     // so a wrong path surfaced as a bare Error with no `code` to branch on. The
     // API now envelopes it, and the additive `discovery` pointer arrives intact

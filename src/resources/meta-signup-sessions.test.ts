@@ -73,7 +73,7 @@ describe('MetaSignupSessionsResource', () => {
   });
 });
 
-it('returns the terminal hosted handoff failure for integrating-agent retry (#1204)', async () => {
+it('returns the terminal hosted handoff failure for integrating-agent retry', async () => {
   const error = {
     code: 'meta_signup_session_expired',
     reason: 'meta_signup_callback_lost',

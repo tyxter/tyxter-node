@@ -475,7 +475,7 @@ describe('MessagesResource', () => {
     });
   });
 
-  it('sends a typed CTA URL button through the WhatsApp facade (#1948)', async () => {
+  it('sends a typed CTA URL button through the WhatsApp facade', async () => {
     const { client, calls } = withCapture();
     const interactive = {
       type: 'cta_url',
@@ -735,7 +735,7 @@ function messageDetail() {
   };
 }
 
-describe('reaction requests (#1333)', () => {
+describe('reaction requests', () => {
   it.each(['👍', ''])(
     'sends a typed reaction %s with idempotency and trace headers',
     async (emoji) => {
@@ -761,7 +761,7 @@ describe('reaction requests (#1333)', () => {
   );
 });
 
-it('preserves reply_to through sendText and sends the idempotency key (#1334)', async () => {
+it('preserves reply_to through sendText and sends the idempotency key', async () => {
   const { client, calls } = withCapture();
   await client.messages.sendText(
     {
@@ -777,7 +777,7 @@ it('preserves reply_to through sendText and sends the idempotency key (#1334)', 
   expect(calls[0]!.headers['idempotency-key']).toBe('reply_once');
 });
 
-describe('WhatsApp quote helpers (#1334)', () => {
+describe('WhatsApp quote helpers', () => {
   const base = {
     from: 'phone_a',
     to: '+5511999999999',

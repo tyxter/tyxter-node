@@ -137,7 +137,7 @@ describe('PhoneNumbersResource', () => {
   it('imports a selected Salvy resource with its required idempotency key', async () => {
     const { client, calls } = withCapture({
       ...phoneFixture,
-      salvy_management: null,
+      salvy_import: null,
       renewal: null,
     });
     await client.phoneNumbers.importSalvy(
@@ -177,7 +177,7 @@ describe('PhoneNumbersResource', () => {
     expect(calls[0]?.method).toBe('POST');
   });
 
-  it('createOrder POSTs the order body with its optional idempotency-key (#1361)', async () => {
+  it('createOrder POSTs the order body with its optional idempotency-key', async () => {
     const { client, calls } = withCapture(orderFixture);
     const order = await client.phoneNumbers.createOrder(
       { ddd: '11', display_name: 'Sales', purpose: 'Sales line' },
@@ -197,7 +197,7 @@ describe('PhoneNumbersResource', () => {
     expect(calls[1]?.headers['idempotency-key']).toBeUndefined();
   });
 
-  it('retrieveOrder GETs /v1/phone-numbers/orders/:order_id with the id encoded (#1361)', async () => {
+  it('retrieveOrder GETs /v1/phone-numbers/orders/:order_id with the id encoded', async () => {
     const { client, calls } = withCapture({
       ...orderFixture,
       status: 'expired',
@@ -210,7 +210,7 @@ describe('PhoneNumbersResource', () => {
     expect(order.failure?.code).toBe('phone_number_order_expired');
   });
 
-  it('retrieveRentalContract GETs an encoded phone id and returns the typed record (#1643)', async () => {
+  it('retrieveRentalContract GETs an encoded phone id and returns the typed record', async () => {
     const fixture: PhoneRentalContractResponse = {
       object: 'phone_rental_contract',
       phone_number_id: 'pn/1',
@@ -270,6 +270,32 @@ describe('PhoneNumbersResource', () => {
     expect(calls[0]?.headers['idempotency-key']).toBe('idem-release');
   });
 
+  it('cancels renewal and returns the release date receipt', async () => {
+    const receipt = { phone_number_id: 'pn/1', release_date: '2026-11-30' };
+    const { client, calls } = withCapture(receipt);
+    await expect(
+      client.phoneNumbers.cancelRenewal('pn/1', { idempotencyKey: 'idem' }),
+    ).resolves.toEqual(receipt);
+    expect(calls[0]).toMatchObject({
+      url: 'http://test/v1/phone-numbers/pn%2F1/cancel-renewal',
+      method: 'POST',
+      headers: { 'idempotency-key': 'idem' },
+    });
+  });
+
+  it('disconnects from Meta and returns the disconnected connection stub', async () => {
+    const stub = { id: 'pc/1', object: 'provider_connection', status: 'disconnected' };
+    const { client, calls } = withCapture(stub);
+    await expect(
+      client.phoneNumbers.disconnectFromMeta('pn/1', { idempotencyKey: 'idem' }),
+    ).resolves.toEqual(stub);
+    expect(calls[0]).toMatchObject({
+      url: 'http://test/v1/phone-numbers/pn%2F1/disconnect-from-meta',
+      method: 'POST',
+      headers: { 'idempotency-key': 'idem' },
+    });
+  });
+
   it('transfer POSTs /v1/phone-numbers/:id/transfer with body and idempotency-key', async () => {
     const { client, calls } = withCapture();
     await client.phoneNumbers.transfer(
@@ -292,7 +318,7 @@ describe('PhoneNumbersResource', () => {
     });
   });
 
-  it('encodes the phone id as one path segment on every phone-number id route (#1401)', async () => {
+  it('encodes the phone id as one path segment on every phone-number id route', async () => {
     const { client, calls } = withCapture();
     const id = 'pn/../x?y#z';
     const transfer = {

@@ -29,8 +29,9 @@ export class WebhookEventsResource {
    * days; financial and fiscal event types longer), never by a session. An event whose writing
    * transaction is still open is delayed until it commits, never skipped. Without a cursor or
    * session, a production poll starts at the current tail unless `start_at: 'oldest'`; sandbox
-   * starts at oldest. Pollers are not coordinated: each reads the whole feed and all share the
-   * environment poll budget.
+   * starts at oldest. One long poll (`wait_ms` above 0) is open per environment at a time: another
+   * is refused with 409 `webhook_listen_already_active`, and a `wait_ms: 0` poll never is. Each
+   * poller reads the whole feed with its own cursor and all share the environment poll budget.
    */
   async listen(
     query: Partial<ListenWebhookEventsQuery> = {},

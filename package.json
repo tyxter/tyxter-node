@@ -1,6 +1,6 @@
 {
   "name": "tyxter",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Tyxter Messaging TypeScript/JavaScript SDK.",
   "license": "MIT",
   "type": "module",
@@ -43,8 +43,8 @@
     "test": "vitest run --config vitest.config.mjs"
   },
   "devDependencies": {
-    "@types/node": "25.9.1",
+    "@types/node": "25.9.12",
     "typescript-7": "npm:typescript@7.0.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
