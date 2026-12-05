@@ -3,8 +3,8 @@
 TypeScript and JavaScript client for the Tyxter Messaging API, with typed resources
 and a Node.js webhook signature verifier.
 
-This checkout contains SDK **0.14.0** from source commit
-`b62e77761afda63e2de785693357555a75f9d652`. [SOURCE.json](./SOURCE.json) records the selected source
+This checkout contains SDK **0.15.0** from source commit
+`a4ec226c2a966a90e8e4edbd544cfe5823fe0fc5`. [SOURCE.json](./SOURCE.json) records the selected source
 revision and SHA-256 digests of its SDK inputs. Runtime TypeScript files are copied
 without modification. Build configuration and repository guidance are generated
 for this standalone checkout.

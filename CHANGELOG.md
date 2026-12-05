@@ -12,6 +12,28 @@ A version bump alone publishes nothing.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-05
+
+### Added
+
+- Beta WhatsApp user-ID text and media replies inside the receiving number’s 24-hour service window. Pass `{ type: 'whatsapp_user_id', id }` as `to` in the WhatsApp text and media builders. Message reads expose that recipient. Tyxter checks consent at acceptance and again before sending. Reactions do not clear an opt-out keyword. An opted-out phone the sender used with the user ID blocks replies from every number in the environment.
+
+- `sandbox.inboundMessages.create` accepts a WhatsApp `whatsapp_user_id` and
+  optional `username`, with or without a sender phone. Omit `from` to rehearse
+  a sender whose ID is an empty string on message reads and webhooks. Reactions
+  still require a phone and accept neither identity field.
+
+- `InteractiveMessagePayload` gains the `carousel` arm, exported as
+  `InteractiveCarouselMessagePayload` (with `InteractiveCarouselCard` and
+  `InteractiveCarouselQuickReplyButton`): 2 to 10 image or video cards in one
+  WhatsApp message, sent with `whatsapp.sendInteractive` or
+  `WhatsAppMessage.interactive`. It needs an open 24-hour customer-service
+  window.
+- Message reads and newly rendered message webhooks, including
+  `group.message_received`, expose nullable `whatsapp_user_id` and `username`
+  for inbound WhatsApp senders. A phone-less sender can also carry its
+  attributed `profile_name`.
+
 ## [0.14.0] — 2026-12-03
 
 This release removes methods, renames a phone field and changes how broadcasts

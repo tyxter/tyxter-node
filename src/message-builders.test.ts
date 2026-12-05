@@ -289,3 +289,31 @@ describe('message builders', () => {
     });
   });
 });
+
+it('builds a text or media reply with an opaque WhatsApp user ID', () => {
+  const to = { type: 'whatsapp_user_id', id: '5511999990192' } as const;
+  const from = 'pn_fixture';
+  expect(WhatsAppMessage.text({ from, to, body: 'Hello' }).recipient).toEqual(to);
+  expect(
+    WhatsAppMessage.media({ from, to, media: { kind: 'image', id: 'provider-fixture' } }).recipient,
+  ).toEqual(to);
+});
+
+it('builds the legacy structured phone request for text and media even when the input carries a type', () => {
+  const to = { type: 'phone_e164', countryCallingCode: '55', nationalNumber: '11999999999' };
+  const from = 'pn_fixture';
+  expect(WhatsAppMessage.text({ from, to, body: 'Hello' })).toEqual({
+    channel: 'whatsapp',
+    sender: { type: 'whatsapp_phone_number', id: 'pn_fixture' },
+    recipient: { type: 'phone_e164', country_calling_code: '55', national_number: '11999999999' },
+    message: { type: 'text', text: { body: 'Hello' } },
+  });
+  expect(
+    WhatsAppMessage.media({ from, to, media: { kind: 'image', id: 'provider-fixture' } }),
+  ).toEqual({
+    channel: 'whatsapp',
+    sender: { type: 'whatsapp_phone_number', id: 'pn_fixture' },
+    recipient: { type: 'phone_e164', country_calling_code: '55', national_number: '11999999999' },
+    message: { type: 'media', media: { kind: 'image', id: 'provider-fixture' } },
+  });
+});

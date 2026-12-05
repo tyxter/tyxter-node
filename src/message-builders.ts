@@ -9,6 +9,7 @@ import type {
   TemplateMessagePayload,
   TextMessagePayload,
   TtsMediaSource,
+  WhatsAppUserIdRecipientIdentity,
 } from './contracts.js';
 
 export interface WhatsAppMessageBaseInput {
@@ -23,16 +24,20 @@ export interface StructuredPhoneInput {
   nationalNumber: string;
 }
 
-export interface WhatsAppTextMessageInput extends WhatsAppMessageBaseInput {
+interface WhatsAppServiceReplyInput extends Omit<WhatsAppMessageBaseInput, 'to'> {
+  to: WhatsAppMessageBaseInput['to'] | WhatsAppUserIdRecipientIdentity;
+}
+
+export interface WhatsAppTextMessageInput extends WhatsAppServiceReplyInput {
   body: string;
   previewUrl?: boolean;
 }
 
-export interface WhatsAppMediaMessageInput extends WhatsAppMessageBaseInput {
+export interface WhatsAppMediaMessageInput extends WhatsAppServiceReplyInput {
   media: MediaMessagePayload;
 }
 
-export interface WhatsAppTtsAudioMessageInput extends WhatsAppMessageBaseInput {
+export interface WhatsAppTtsAudioMessageInput extends WhatsAppServiceReplyInput {
   tts: TtsMediaSource;
 }
 
@@ -135,7 +140,14 @@ function templatePayload(input: WhatsAppTemplatePayloadInput): TemplateMessagePa
   return template;
 }
 
-function whatsAppRecipient(to: WhatsAppMessageBaseInput['to']) {
+function isWhatsAppUserIdRecipient(
+  to: WhatsAppServiceReplyInput['to'],
+): to is WhatsAppUserIdRecipientIdentity {
+  return typeof to === 'object' && 'type' in to && to.type === 'whatsapp_user_id';
+}
+
+function whatsAppRecipient(to: WhatsAppServiceReplyInput['to']) {
+  if (isWhatsAppUserIdRecipient(to)) return to;
   return typeof to === 'string'
     ? ({ type: 'phone_e164', id: to } as const)
     : ({
@@ -155,7 +167,7 @@ function addMetadata<T extends CreateMessageRequest>(
 
 function addWhatsAppOptions<T extends Extract<CreateMessageRequest, { channel: 'whatsapp' }>>(
   request: T,
-  input: WhatsAppMessageBaseInput,
+  input: Pick<WhatsAppMessageBaseInput, 'metadata' | 'reply_to'>,
 ): T {
   if (input.reply_to !== undefined) request.reply_to = input.reply_to;
   return addMetadata(request, input.metadata);

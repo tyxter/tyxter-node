@@ -339,7 +339,8 @@ export type InteractiveMessagePayload =
         };
       };
     }
-  | InteractiveCtaUrlMessagePayload;
+  | InteractiveCtaUrlMessagePayload
+  | InteractiveCarouselMessagePayload;
 
 /**
  * A free-form WhatsApp call-to-action URL button. Like every non-template
@@ -362,6 +363,52 @@ export interface InteractiveCtaUrlMessagePayload {
       url: string;
     };
   };
+}
+
+/** One quick-reply button on a carousel card; its `id` returns as the tap's `button_reply.id`. */
+export interface InteractiveCarouselQuickReplyButton {
+  type: 'quick_reply';
+  quick_reply: {
+    /** Up to 256 characters, unique across the carousel. */
+    id: string;
+    /** Up to 20 characters. */
+    title: string;
+  };
+}
+
+/** One card of an interactive media carousel. */
+export interface InteractiveCarouselCard {
+  /** Zero-based position, equal to the card's index in `action.cards`. */
+  card_index: number;
+  /** Image or video, the same type on every card. Meta fetches the public `link`. */
+  header: { type: 'image' | 'video'; link: string };
+  /** Up to 160 characters and 2 line breaks. */
+  body?: { text: string };
+  /** One or two quick replies, or one URL button; every card carries the same kind and count. */
+  action:
+    | { buttons: InteractiveCarouselQuickReplyButton[] }
+    | {
+        name: 'cta_url';
+        parameters: {
+          /** Button label, up to 20 characters. */
+          display_text: string;
+          /** Absolute http or https URL the button opens. */
+          url: string;
+        };
+      };
+}
+
+/**
+ * A free-form WhatsApp interactive media carousel: 2 to 10 swipeable cards in
+ * one message. Like every non-template message it needs an open 24-hour
+ * customer-service window; otherwise the API refuses with
+ * `service_window_required`. The message has a body but no header or footer.
+ */
+export interface InteractiveCarouselMessagePayload {
+  type: 'carousel';
+  /** Up to 1024 characters. */
+  body: { text: string };
+  action: { cards: InteractiveCarouselCard[] };
 }
 
 export interface FlowMessagePayload {
@@ -401,16 +448,22 @@ export type MessageIdentity =
  */
 export type PhoneLessInboundSenderIdentity = { type: 'phone_e164'; id: '' };
 
-export type MessageReadSenderIdentity =
-  | (MessageIdentity & { profile_name: string | null })
-  | (PhoneLessInboundSenderIdentity & { profile_name: string | null });
+type WhatsAppSenderEvidence = {
+  profile_name: string | null;
+  whatsapp_user_id: string | null;
+  username: string | null;
+};
+
+export type MessageReadSenderIdentity = (MessageIdentity | PhoneLessInboundSenderIdentity) &
+  WhatsAppSenderEvidence;
 
 /**
  * A phone-less WhatsApp Business app echo has an unresolved recipient. Meta
  * withheld the phone number. Do not treat the empty id as a sendable recipient
  * or substitute a synthetic identifier.
  */
-export type MessageReadRecipientIdentity = MessageIdentity | PhoneLessInboundSenderIdentity;
+export type MessageReadRecipientIdentity =
+  MessageIdentity | PhoneLessInboundSenderIdentity | WhatsAppUserIdRecipientIdentity;
 
 export type StructuredPhoneE164Identity = {
   type: 'phone_e164';
@@ -420,8 +473,13 @@ export type StructuredPhoneE164Identity = {
 
 export type WhatsAppGroupRecipientIdentity = { type: 'whatsapp_group'; id: string };
 
+export type WhatsAppUserIdRecipientIdentity = { type: 'whatsapp_user_id'; id: string };
+
 export type WhatsAppRecipientIdentity =
-  WhatsAppGroupRecipientIdentity | { type: 'phone_e164'; id: string } | StructuredPhoneE164Identity;
+  | WhatsAppGroupRecipientIdentity
+  | WhatsAppUserIdRecipientIdentity
+  | { type: 'phone_e164'; id: string }
+  | StructuredPhoneE164Identity;
 
 interface OutboundMessageBase {
   metadata?: JsonObject;
@@ -996,15 +1054,22 @@ export interface WebhookEventEnvelope<TType extends string = string, TData = Jso
   data: TData;
 }
 
+type StoredWhatsAppSenderEvidence =
+  | WhatsAppSenderEvidence
+  | { profile_name: string | null; whatsapp_user_id?: never; username?: never };
+
+type StoredMessageWebhookSender = { type: string; id: string } & StoredWhatsAppSenderEvidence;
+
 /** @public Opt-in snapshot of a WhatsApp Business app echo. */
 export type MessageEchoWebhookEnvelope = WebhookEventEnvelope<
   'message.echo',
   Omit<
     MessageDetailResponse,
-    'events' | 'channel' | 'direction' | 'origin' | 'media' | 'payload'
+    'events' | 'channel' | 'direction' | 'origin' | 'media' | 'payload' | 'sender'
   > & {
     channel: 'whatsapp';
     direction: 'outbound';
+    sender: (MessageIdentity | PhoneLessInboundSenderIdentity) & StoredWhatsAppSenderEvidence;
     origin: 'whatsapp_business_app';
     media: null;
     /** The same message ID as id. */
@@ -1023,7 +1088,13 @@ export interface MessageWebhookData {
   message_id: string;
   status: string;
   channel: 'whatsapp' | 'instagram';
-  sender: { type: string; id: string; profile_name: string | null };
+  sender: {
+    type: string;
+    id: string;
+    profile_name: string | null;
+    whatsapp_user_id: string | null;
+    username: string | null;
+  };
   recipient: { type: string; id: string };
   provider_message_id: string | null;
   metadata: unknown | null;
@@ -1047,7 +1118,7 @@ export interface GroupMessageReceivedWebhookData extends MessageWebhookData {
 }
 export type GroupMessageReceivedWebhookEnvelope = WebhookEventEnvelope<
   'group.message_received',
-  GroupMessageReceivedWebhookData
+  Omit<GroupMessageReceivedWebhookData, 'sender'> & { sender: StoredMessageWebhookSender }
 >;
 
 export interface MessageReactionReceivedWebhookData extends MessageWebhookData {
@@ -1055,13 +1126,17 @@ export interface MessageReactionReceivedWebhookData extends MessageWebhookData {
 }
 export type MessageReactionReceivedWebhookEnvelope = WebhookEventEnvelope<
   'message.reaction_received',
-  MessageReactionReceivedWebhookData
+  Omit<MessageReactionReceivedWebhookData, 'sender'> & { sender: StoredMessageWebhookSender }
 >;
 
 /** Immutable typed webhook snapshots created before `profile_name` was added. */
 interface LegacyMessageWebhookData extends Omit<MessageWebhookData, 'sender'> {
   sender: { type: string; id: string };
 }
+
+type ProfileNameOnlyWebhookData<T extends MessageWebhookData> = Omit<T, 'sender'> & {
+  sender: { type: string; id: string; profile_name: string | null };
+};
 
 export interface MessageMediaTranscribedWebhookData extends MessageWebhookData {
   transcript: {
@@ -1083,7 +1158,11 @@ interface LegacyMessageMediaTranscribedWebhookData extends LegacyMessageWebhookD
 
 export type MessageMediaTranscribedWebhookEnvelope =
   | WebhookEventEnvelope<'message.media_transcribed', MessageMediaTranscribedWebhookData>
-  | WebhookEventEnvelope<'message.media_transcribed', LegacyMessageMediaTranscribedWebhookData>;
+  | WebhookEventEnvelope<'message.media_transcribed', LegacyMessageMediaTranscribedWebhookData>
+  | WebhookEventEnvelope<
+      'message.media_transcribed',
+      ProfileNameOnlyWebhookData<MessageMediaTranscribedWebhookData>
+    >;
 
 export interface MessageMediaTranscriptionFailedWebhookData extends MessageWebhookData {
   transcript: {
@@ -1109,6 +1188,10 @@ export type MessageMediaTranscriptionFailedWebhookEnvelope =
   | WebhookEventEnvelope<
       'message.media_transcription_failed',
       LegacyMessageMediaTranscriptionFailedWebhookData
+    >
+  | WebhookEventEnvelope<
+      'message.media_transcription_failed',
+      ProfileNameOnlyWebhookData<MessageMediaTranscriptionFailedWebhookData>
     >;
 
 /** @public */
@@ -1665,7 +1748,12 @@ export interface InboundSandboxMessageRequest {
   /** Tyxter group id; to names its host phone and from the participant. */
   group_id?: string;
   channel?: MessageChannel;
-  from: string;
+  /** Sender phone. Required without whatsapp_user_id and for groups and reactions. */
+  from?: string;
+  /** Opaque WhatsApp user ID. Must contain a non-whitespace character. Unavailable for reactions. */
+  whatsapp_user_id?: string;
+  /** WhatsApp only. Must contain a non-whitespace character and requires whatsapp_user_id. Unavailable for reactions. */
+  username?: string;
   to: string;
   /**
    * What the simulated provider delivers. `text`, `media`, `interactive` and

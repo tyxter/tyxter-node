@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Tyxter } from '../client.js';
-import { WhatsAppMessage, type InteractiveCtaUrlMessagePayload } from '../index.js';
+import {
+  WhatsAppMessage,
+  type InteractiveCarouselMessagePayload,
+  type InteractiveCtaUrlMessagePayload,
+} from '../index.js';
 
 type CapturedCall = {
   url: string;
@@ -494,6 +498,42 @@ describe('MessagesResource', () => {
 
     const body = JSON.parse(calls[0]?.body ?? '{}') as unknown;
     expect(body).toEqual({
+      channel: 'whatsapp',
+      sender: { type: 'whatsapp_phone_number', id: 'phone_number_id' },
+      recipient: { type: 'phone_e164', id: '+5511999999999' },
+      message: { type: 'interactive', interactive },
+    });
+  });
+
+  it('sends a typed media carousel through the WhatsApp facade', async () => {
+    const { client, calls } = withCapture();
+    const interactive = {
+      type: 'carousel',
+      body: { text: 'Nossos cafés' },
+      action: {
+        cards: ['classico', 'intenso'].map((name, index) => ({
+          card_index: index,
+          header: { type: 'image' as const, link: `https://example.com/cafe/${name}.jpg` },
+          body: { text: `*${name}*\nR$ 39,90` },
+          action: {
+            buttons: [
+              {
+                type: 'quick_reply' as const,
+                quick_reply: { id: `choose:${name}`, title: 'Escolher' },
+              },
+            ],
+          },
+        })),
+      },
+    } satisfies InteractiveCarouselMessagePayload;
+
+    await client.whatsapp.sendInteractive({
+      from: 'phone_number_id',
+      to: '+5511999999999',
+      interactive,
+    });
+
+    expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({
       channel: 'whatsapp',
       sender: { type: 'whatsapp_phone_number', id: 'phone_number_id' },
       recipient: { type: 'phone_e164', id: '+5511999999999' },
