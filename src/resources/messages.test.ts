@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { Tyxter } from '../client.js';
 import {
   WhatsAppMessage,
   type InteractiveCarouselMessagePayload,
   type InteractiveCtaUrlMessagePayload,
+  type DryRunVerdict,
+  type MessageResponse,
 } from '../index.js';
 
 type CapturedCall = {
@@ -13,7 +15,14 @@ type CapturedCall = {
   body: string | undefined;
 };
 
-function withCapture(responseBody: unknown = acceptedMessage()) {
+/**
+ * A client over a capturing `fetch`. It answers `responseBody`, or `dryRunBody`
+ * to a request with the dry-run header, as the API does for a send.
+ */
+function withCapture(
+  responseBody: unknown = acceptedMessage(),
+  dryRunBody: unknown = sendVerdict(),
+) {
   const calls: CapturedCall[] = [];
   const fetchImpl = vi.fn(
     async (
@@ -31,7 +40,8 @@ function withCapture(responseBody: unknown = acceptedMessage()) {
         headers: init.headers ?? {},
         body: init.body,
       });
-      return new Response(JSON.stringify(responseBody), {
+      const answer = init.headers?.['tyxter-dry-run'] === 'true' ? dryRunBody : responseBody;
+      return new Response(JSON.stringify(answer), {
         status: 202,
         headers: { 'content-type': 'application/json' },
       });
@@ -57,6 +67,18 @@ function acceptedMessage() {
     template_version: null,
     created_at: '2026-04-29T12:00:00Z',
     trace_id: 'trc_1',
+  };
+}
+
+function sendVerdict() {
+  return {
+    object: 'dry_run',
+    dry_run: true,
+    result: 'would_succeed',
+    operation: 'messages.create',
+    environment: 'sandbox',
+    trace_id: 'trc_1',
+    message: { channel: 'whatsapp', recipient: { type: 'phone_e164', id: '+5511999999999' } },
   };
 }
 
@@ -113,6 +135,245 @@ describe('MessagesResource', () => {
       recipient: { type: 'phone_e164', id: '+5511999999999' },
       message: { type: 'text', text: { body: 'Built with the SDK payload builder.' } },
     });
+  });
+
+  it('sends the Tyxter-Dry-Run header for dryRun, with the input unchanged, and returns the verdict', async () => {
+    const dryRunAnswer = {
+      object: 'dry_run',
+      dry_run: true,
+      result: 'would_succeed',
+      operation: 'messages.create',
+      environment: 'sandbox',
+      trace_id: 'trc_1',
+      message: { channel: 'whatsapp', recipient: { type: 'phone_e164', id: '+5511999999999' } },
+    };
+    const { client, calls } = withCapture(acceptedMessage(), dryRunAnswer);
+    const input = WhatsAppMessage.text({
+      from: 'phone_number_id',
+      to: '+5511999999999',
+      body: 'Would this send?',
+    });
+
+    const result = await client.messages.create(input, {
+      dryRun: true,
+      idempotencyKey: 'idem_dry',
+      traceId: 'trc_dry',
+    });
+
+    expectTypeOf(result).toEqualTypeOf<DryRunVerdict>();
+    expect(result).toEqual(dryRunAnswer);
+    expect(calls[0]?.url).toBe('http://test/v1/messages');
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.headers['tyxter-dry-run']).toBe('true');
+    expect(calls[0]?.headers['idempotency-key']).toBe('idem_dry');
+    expect(calls[0]?.headers['tyxter-trace-id']).toBe('trc_dry');
+    expect(calls[0]?.body).toBe(JSON.stringify(input));
+    expect(input).not.toHaveProperty('dry_run');
+  });
+
+  it('sends the input unchanged and no dry-run header without dryRun or with dryRun: false', async () => {
+    const { client, calls } = withCapture();
+    const input = WhatsAppMessage.text({
+      from: 'phone_number_id',
+      to: '+5511999999999',
+      body: 'A real send.',
+    });
+
+    const withoutOption = await client.messages.create(input);
+    const withFalse = await client.messages.create(input, { dryRun: false });
+    const withIdempotency = await client.messages.create(input, { idempotencyKey: 'idem_real' });
+
+    expectTypeOf(withoutOption).toEqualTypeOf<MessageResponse>();
+    expectTypeOf(withFalse).toEqualTypeOf<MessageResponse>();
+    expectTypeOf(withIdempotency).toEqualTypeOf<MessageResponse>();
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(call.body).toBe(JSON.stringify(input));
+      expect(call.headers).not.toHaveProperty('tyxter-dry-run');
+    }
+  });
+
+  it('types a run-time dryRun as either answer and sends the header only when it is true', async () => {
+    const { client, calls } = withCapture();
+    const input = WhatsAppMessage.text({
+      from: 'phone_number_id',
+      to: '+5511999999999',
+      body: 'x',
+    });
+
+    for (const dryRun of [true, false]) {
+      const result = await client.messages.create(input, { dryRun });
+      expectTypeOf(result).toEqualTypeOf<MessageResponse | DryRunVerdict>();
+    }
+
+    expect(calls.map((call) => call.headers['tyxter-dry-run'])).toEqual(['true', undefined]);
+    for (const call of calls) expect(call.body).toBe(JSON.stringify(input));
+  });
+
+  it('refuses an untyped non-boolean dryRun before any request, never as a plain send', async () => {
+    const { client, calls } = withCapture();
+    const input = WhatsAppMessage.text({
+      from: 'phone_number_id',
+      to: '+5511999999999',
+      body: 'x',
+    });
+
+    // A JavaScript caller passing `process.env.DRY_RUN` or `1`: `'false'` must not
+    // become a send, so no non-boolean value reaches the API.
+    for (const dryRun of ['true', 'false', 1]) {
+      await expect(
+        client.messages.create(input, { dryRun } as unknown as { dryRun: true }),
+      ).rejects.toBeInstanceOf(TypeError);
+    }
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it('forwards dryRun through every send helper', async () => {
+    const { client, calls } = withCapture();
+    const base = {
+      channel: 'whatsapp' as const,
+      sender: { type: 'whatsapp_phone_number' as const, id: 'phone_number_id' },
+      recipient: { type: 'phone_e164' as const, id: '+5511999999999' },
+    };
+    const dryRun = { dryRun: true } as const;
+
+    const results = [
+      await client.messages.sendText({ ...base, text: { body: 'hello' } }, dryRun),
+      await client.messages.sendTemplate(
+        { ...base, template: { name: 'order_shipped', language: 'pt_BR' } },
+        dryRun,
+      ),
+      await client.messages.sendMedia(
+        { ...base, media: { kind: 'image', link: 'https://example.com/a.png' } },
+        dryRun,
+      ),
+      await client.messages.sendInteractive(
+        {
+          ...base,
+          interactive: {
+            type: 'button',
+            body: { text: 'Choose one' },
+            action: { buttons: [{ type: 'reply', reply: { id: 'yes', title: 'Yes' } }] },
+          },
+        },
+        dryRun,
+      ),
+      await client.messages.sendFlow(
+        {
+          ...base,
+          flow: {
+            type: 'flow',
+            body: { text: 'Complete signup' },
+            action: {
+              name: 'flow',
+              parameters: { flow_id: 'flow_123', flow_token: 'token_123', flow_cta: 'Start' },
+            },
+          },
+        },
+        dryRun,
+      ),
+      await client.messages.sendText(
+        {
+          channel: 'instagram',
+          sender: { type: 'instagram_account', id: 'ig_business_1' },
+          recipient: { type: 'instagram_user', id: 'igsid_123' },
+          text: { body: 'hello instagram' },
+        },
+        dryRun,
+      ),
+    ];
+    expectTypeOf(results[0]!).toEqualTypeOf<DryRunVerdict>();
+    await client.messages.sendText({ ...base, text: { body: 'real' } });
+
+    const sent = calls.map((call) => ({
+      header: call.headers['tyxter-dry-run'],
+      body: JSON.parse(call.body ?? '{}') as { message: { type: string } },
+    }));
+    expect(sent.map(({ header, body }) => [body.message.type, header])).toEqual([
+      ['text', 'true'],
+      ['template', 'true'],
+      ['media', 'true'],
+      ['interactive', 'true'],
+      ['flow', 'true'],
+      ['text', 'true'],
+      ['text', undefined],
+    ]);
+    for (const { body } of sent) expect(body).not.toHaveProperty('dry_run');
+  });
+
+  it('forwards dryRun through every WhatsApp and Instagram facade helper', async () => {
+    const { client, calls } = withCapture();
+    const to = { from: 'phone_number_id', to: '+5511999999999' };
+    const dryRun = { dryRun: true } as const;
+
+    const textResult = await client.whatsapp.sendText({ ...to, body: 'hello' }, dryRun);
+    await client.whatsapp.sendMedia(
+      { ...to, media: { kind: 'image', link: 'https://example.com/a.png' } },
+      dryRun,
+    );
+    await client.whatsapp.sendAudioFromText(
+      {
+        ...to,
+        tts: { type: 'tts', provider: 'openai', voice: 'alloy', language: 'en', text: 'Hi.' },
+      },
+      dryRun,
+    );
+    await client.whatsapp.sendTemplate({ ...to, name: 'order_shipped', language: 'pt_BR' }, dryRun);
+    await client.whatsapp.sendInteractive(
+      {
+        ...to,
+        interactive: {
+          type: 'button',
+          body: { text: 'Choose one' },
+          action: { buttons: [{ type: 'reply', reply: { id: 'yes', title: 'Yes' } }] },
+        },
+      },
+      dryRun,
+    );
+    await client.whatsapp.sendFlow(
+      {
+        ...to,
+        flow: {
+          type: 'flow',
+          body: { text: 'Complete signup' },
+          action: {
+            name: 'flow',
+            parameters: { flow_id: 'flow_123', flow_token: 'token_123', flow_cta: 'Start' },
+          },
+        },
+      },
+      dryRun,
+    );
+    await client.instagram.sendText({ accountId: 'ig_1', userId: 'igsid_1', body: 'hi' }, dryRun);
+    await client.instagram.sendMedia(
+      {
+        accountId: 'ig_1',
+        userId: 'igsid_1',
+        media: { kind: 'image', link: 'https://example.com/a.png' },
+      },
+      dryRun,
+    );
+    const realResult = await client.whatsapp.sendText({ ...to, body: 'real' });
+
+    expectTypeOf(textResult).toEqualTypeOf<DryRunVerdict>();
+    expectTypeOf(realResult).toEqualTypeOf<MessageResponse>();
+    const sent = calls.map((call) => ({
+      header: call.headers['tyxter-dry-run'],
+      body: JSON.parse(call.body ?? '{}') as { channel: string; message: { type: string } },
+    }));
+    expect(sent.map(({ header, body }) => [body.channel, body.message.type, header])).toEqual([
+      ['whatsapp', 'text', 'true'],
+      ['whatsapp', 'media', 'true'],
+      ['whatsapp', 'media', 'true'],
+      ['whatsapp', 'template', 'true'],
+      ['whatsapp', 'interactive', 'true'],
+      ['whatsapp', 'flow', 'true'],
+      ['instagram', 'text', 'true'],
+      ['instagram', 'media', 'true'],
+      ['whatsapp', 'text', undefined],
+    ]);
+    for (const { body } of sent) expect(body).not.toHaveProperty('dry_run');
   });
 
   it('provides typed helpers for every launch transport message branch', async () => {

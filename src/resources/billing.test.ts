@@ -7,6 +7,29 @@ function withCapture(responseBody: unknown = {}) {
 }
 
 describe('BillingResource', () => {
+  it('sends the plan payment body and required key and returns the authentication outcome', async () => {
+    const outcome = {
+      object: 'plan_invoice_payment',
+      status: 'requires_action',
+      invoice_id: 'in_1',
+      amount_due_brl: '209.90',
+      payment_method_id: 'pm_saved_1',
+      stripe_payment_intent_id: 'pi_1',
+      stripe_client_secret: 'pi_1_secret_test',
+    };
+    const { client, calls } = withCapture(outcome);
+    const body = { payment_method_id: 'pm_saved_1' };
+
+    await expect(client.billing.payPlanInvoice(body, 'idem_invoice')).resolves.toEqual(outcome);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      url: 'http://test/v1/billing/plan/pay',
+      headers: { 'Idempotency-Key': 'idem_invoice' },
+    });
+    expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual(body);
+  });
+
   it('GETs /v1/billing/balance', async () => {
     const body = {
       object: 'credit_balance',

@@ -10,6 +10,7 @@ import type {
 } from '../contracts.js';
 import { parseApiError, TyxterApiError } from '../api-error.js';
 import type { FetchBody, HttpClient } from '../client.js';
+import { isDryRunVerdict } from '../dry-run.js';
 import { toQs, writeHeaders as mediaHeaders } from './internal.js';
 
 export type MediaWriteOptions = { idempotencyKey?: string; traceId?: string };
@@ -111,6 +112,10 @@ export class MediaResource {
       idempotencyKey: options.createIdempotencyKey,
       traceId: options.traceId,
     });
+    // A dry run answers the upload session with its verdict, which has no
+    // upload URL: there is nothing to upload or complete, so the verdict is the
+    // answer (a client built with `dryRun: true` types it so).
+    if (isDryRunVerdict(session)) return session as unknown as MediaAssetResponse;
     const upload = await this.http.requestAbsolute(
       session.upload_method,
       session.upload_url,

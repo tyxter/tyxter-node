@@ -1,6 +1,15 @@
 import { sdkUserAgentHeaders } from './user-agent.js';
 import type { CreateMessageRequest, MessageResponse } from './contracts.js';
 import { parseApiError } from './api-error.js';
+import {
+  asksForDryRun,
+  assertDryRunOption,
+  DRY_RUN_HEADER,
+  DryRunNotHonoredError,
+  isDryRunVerdict,
+  type DryRunView,
+  type DryRunWrites,
+} from './dry-run.js';
 import { AccountResource } from './resources/account.js';
 import { AgentApiKeyDeviceAuthorizationsResource } from './resources/agent-api-key-device-authorizations.js';
 import { AgenticPaymentsResource } from './resources/agentic-payments.js';
@@ -33,14 +42,25 @@ import { ProviderConnectionsResource } from './resources/provider-connections.js
 import { SandboxResource } from './resources/sandbox.js';
 import { TemplatesResource } from './resources/templates.js';
 import { UsageResource } from './resources/usage.js';
+import { UseCasesResource } from './resources/use-cases.js';
 import { WebhookEndpointsResource } from './resources/webhook-endpoints.js';
 import { WebhookEventsResource } from './resources/webhook-events.js';
 
-export interface TyxterClientOptions {
+export interface TyxterClientOptions<TDryRun extends boolean = false> {
   apiKey: string;
   baseUrl?: string;
   fetch?: typeof fetch;
   defaultTimeoutMs?: number;
+  /**
+   * Beta. `true` makes every write of this client a dry run: each `POST`,
+   * `PATCH`, `PUT` and `DELETE` goes out with the `Tyxter-Dry-Run: true`
+   * header, and its result is typed as a `DryRunVerdict`. Reads (`GET`) are
+   * unchanged. A write the API cannot dry-run throws a `TyxterApiError` with
+   * code `dry_run_unsupported`; it is never carried out. A success answer that
+   * is not a verdict throws a `DryRunNotHonoredError`. A value other than
+   * `true`, `false` or `undefined` throws a `TypeError`.
+   */
+  dryRun?: TDryRun;
 }
 
 export interface TyxterBootstrapOptions {
@@ -50,80 +70,114 @@ export interface TyxterBootstrapOptions {
 }
 export type FetchBody = NonNullable<Parameters<typeof fetch>[1]>['body'];
 
-export class Tyxter {
-  readonly account: AccountResource;
-  readonly agenticPayments: AgenticPaymentsResource;
-  readonly messages: MessagesResource;
-  readonly apiKeys: ApiKeysResource;
-  readonly aiAgents: AIAgentsResource;
-  readonly audiences: AudiencesResource;
-  readonly automations: AutomationsResource;
-  readonly batches: BatchesResource;
-  readonly billing: BillingResource;
-  readonly contacts: ContactsResource;
-  readonly dataRetention: DataRetentionResource;
-  readonly feedback: FeedbackResource;
-  readonly fiscal: FiscalResource;
-  readonly flows: FlowsResource;
-  /** WhatsApp Business groups. */
-  readonly groups: GroupsResource;
-  readonly llm: LLMResource;
-  readonly media: MediaResource;
-  readonly metaSignupSessions: MetaSignupSessionsResource;
-  readonly payments: PaymentsResource;
-  readonly phoneNumbers: PhoneNumbersResource;
-  readonly projects: ProjectsResource;
-  readonly providerCredentialSetupSessions: ProviderCredentialSetupSessionsResource;
-  readonly providerConnections: ProviderConnectionsResource;
-  readonly templates: TemplatesResource;
-  readonly webhookEndpoints: WebhookEndpointsResource;
-  readonly webhookEvents: WebhookEventsResource;
-  readonly sandbox: SandboxResource;
-  readonly usage: UsageResource;
-  readonly whatsapp: WhatsAppMessagesResource;
-  readonly instagram: InstagramMessagesResource;
-  /** @deprecated Tyxter does not support WhatsApp Channel publishing. Calls are rejected by the API. */
-  readonly whatsappChannels: WhatsAppChannelsResource;
+function createResources(http: HttpClient) {
+  const messages = new MessagesResource(http);
+  return {
+    account: new AccountResource(http),
+    agenticPayments: new AgenticPaymentsResource(http),
+    messages,
+    whatsapp: new WhatsAppMessagesResource(messages),
+    instagram: new InstagramMessagesResource(messages),
+    whatsappChannels: new WhatsAppChannelsResource(messages),
+    apiKeys: new ApiKeysResource(http),
+    aiAgents: new AIAgentsResource(http),
+    audiences: new AudiencesResource(http),
+    automations: new AutomationsResource(http),
+    batches: new BatchesResource(http),
+    billing: new BillingResource(http),
+    contacts: new ContactsResource(http),
+    dataRetention: new DataRetentionResource(http),
+    feedback: new FeedbackResource(http),
+    fiscal: new FiscalResource(http),
+    flows: new FlowsResource(http),
+    groups: new GroupsResource(http),
+    llm: new LLMResource(http),
+    media: new MediaResource(http),
+    metaSignupSessions: new MetaSignupSessionsResource(http),
+    payments: new PaymentsResource(http),
+    phoneNumbers: new PhoneNumbersResource(http),
+    projects: new ProjectsResource(http),
+    providerCredentialSetupSessions: new ProviderCredentialSetupSessionsResource(http),
+    providerConnections: new ProviderConnectionsResource(http),
+    templates: new TemplatesResource(http),
+    webhookEndpoints: new WebhookEndpointsResource(http),
+    webhookEvents: new WebhookEventsResource(http),
+    sandbox: new SandboxResource(http),
+    usage: new UsageResource(http),
+    useCases: new UseCasesResource(http),
+  };
+}
 
-  constructor(private readonly options: TyxterClientOptions) {
+/** The resources of a client, as a client without `dryRun` types them. */
+export type ClientResources = ReturnType<typeof createResources>;
+
+/**
+ * A client's resource `K`: unchanged without `dryRun`; with `dryRun: true`,
+ * every write method of it resolves to a `DryRunVerdict` (see `DryRunView`).
+ * A `dryRun` known only at run time (`boolean`) types it as either.
+ */
+type ClientResource<TDryRun extends boolean, K extends keyof ClientResources> = TDryRun extends true
+  ? DryRunView<ClientResources[K], K extends keyof DryRunWrites ? DryRunWrites[K] : never>
+  : ClientResources[K];
+
+export class Tyxter<TDryRun extends boolean = false> {
+  declare readonly account: ClientResource<TDryRun, 'account'>;
+  declare readonly agenticPayments: ClientResource<TDryRun, 'agenticPayments'>;
+  declare readonly messages: ClientResource<TDryRun, 'messages'>;
+  declare readonly apiKeys: ClientResource<TDryRun, 'apiKeys'>;
+  declare readonly aiAgents: ClientResource<TDryRun, 'aiAgents'>;
+  declare readonly audiences: ClientResource<TDryRun, 'audiences'>;
+  declare readonly automations: ClientResource<TDryRun, 'automations'>;
+  declare readonly batches: ClientResource<TDryRun, 'batches'>;
+  declare readonly billing: ClientResource<TDryRun, 'billing'>;
+  declare readonly contacts: ClientResource<TDryRun, 'contacts'>;
+  declare readonly dataRetention: ClientResource<TDryRun, 'dataRetention'>;
+  declare readonly feedback: ClientResource<TDryRun, 'feedback'>;
+  declare readonly fiscal: ClientResource<TDryRun, 'fiscal'>;
+  declare readonly flows: ClientResource<TDryRun, 'flows'>;
+  /** WhatsApp Business groups. */
+  declare readonly groups: ClientResource<TDryRun, 'groups'>;
+  declare readonly llm: ClientResource<TDryRun, 'llm'>;
+  declare readonly media: ClientResource<TDryRun, 'media'>;
+  declare readonly metaSignupSessions: ClientResource<TDryRun, 'metaSignupSessions'>;
+  declare readonly payments: ClientResource<TDryRun, 'payments'>;
+  declare readonly phoneNumbers: ClientResource<TDryRun, 'phoneNumbers'>;
+  declare readonly projects: ClientResource<TDryRun, 'projects'>;
+  declare readonly providerCredentialSetupSessions: ClientResource<
+    TDryRun,
+    'providerCredentialSetupSessions'
+  >;
+  declare readonly providerConnections: ClientResource<TDryRun, 'providerConnections'>;
+  declare readonly templates: ClientResource<TDryRun, 'templates'>;
+  declare readonly webhookEndpoints: ClientResource<TDryRun, 'webhookEndpoints'>;
+  declare readonly webhookEvents: ClientResource<TDryRun, 'webhookEvents'>;
+  declare readonly sandbox: ClientResource<TDryRun, 'sandbox'>;
+  declare readonly usage: ClientResource<TDryRun, 'usage'>;
+  declare readonly useCases: ClientResource<TDryRun, 'useCases'>;
+  declare readonly whatsapp: ClientResource<TDryRun, 'whatsapp'>;
+  declare readonly instagram: ClientResource<TDryRun, 'instagram'>;
+  /** @deprecated Tyxter does not support WhatsApp Channel publishing. Calls are rejected by the API. */
+  declare readonly whatsappChannels: ClientResource<TDryRun, 'whatsappChannels'>;
+
+  constructor(private readonly options: TyxterClientOptions<TDryRun>) {
+    assertDryRunOption(options.dryRun, 'new Tyxter({ dryRun })');
     const baseUrl = options.baseUrl ?? 'https://api.tyxter.com';
     const http = new HttpClient({
       apiKey: options.apiKey,
       baseUrl,
       fetchImpl: options.fetch ?? fetch,
       defaultTimeoutMs: options.defaultTimeoutMs ?? 30_000,
+      ...(options.dryRun === true ? { dryRun: true } : {}),
     });
-    this.account = new AccountResource(http);
-    this.agenticPayments = new AgenticPaymentsResource(http);
-    this.messages = new MessagesResource(http);
-    this.whatsapp = new WhatsAppMessagesResource(this.messages);
-    this.instagram = new InstagramMessagesResource(this.messages);
-    this.whatsappChannels = new WhatsAppChannelsResource(this.messages);
-    this.apiKeys = new ApiKeysResource(http);
-    this.aiAgents = new AIAgentsResource(http);
-    this.audiences = new AudiencesResource(http);
-    this.automations = new AutomationsResource(http);
-    this.batches = new BatchesResource(http);
-    this.billing = new BillingResource(http);
-    this.contacts = new ContactsResource(http);
-    this.dataRetention = new DataRetentionResource(http);
-    this.feedback = new FeedbackResource(http);
-    this.fiscal = new FiscalResource(http);
-    this.flows = new FlowsResource(http);
-    this.groups = new GroupsResource(http);
-    this.llm = new LLMResource(http);
-    this.media = new MediaResource(http);
-    this.metaSignupSessions = new MetaSignupSessionsResource(http);
-    this.payments = new PaymentsResource(http);
-    this.phoneNumbers = new PhoneNumbersResource(http);
-    this.projects = new ProjectsResource(http);
-    this.providerCredentialSetupSessions = new ProviderCredentialSetupSessionsResource(http);
-    this.providerConnections = new ProviderConnectionsResource(http);
-    this.templates = new TemplatesResource(http);
-    this.webhookEndpoints = new WebhookEndpointsResource(http);
-    this.webhookEvents = new WebhookEventsResource(http);
-    this.sandbox = new SandboxResource(http);
-    this.usage = new UsageResource(http);
+    Object.assign(this, createResources(http));
+  }
+
+  /**
+   * Beta. A copy of this client, with the same options, whose every write is a
+   * dry run: see `TyxterClientOptions.dryRun`. This client is unchanged.
+   */
+  withDryRun(): Tyxter<true> {
+    return new Tyxter({ ...this.options, dryRun: true });
   }
 }
 
@@ -148,6 +202,8 @@ export class HttpClient {
       baseUrl: string;
       fetchImpl: typeof fetch;
       defaultTimeoutMs: number;
+      /** Send `Tyxter-Dry-Run: true` on every request whose method is not `GET`. */
+      dryRun?: boolean;
     },
   ) {}
 
@@ -160,14 +216,16 @@ export class HttpClient {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.cfg.defaultTimeoutMs);
     try {
+      const sentHeaders = {
+        'content-type': 'application/json',
+        ...sdkUserAgentHeaders(),
+        authorization: `Bearer ${this.cfg.apiKey}`,
+        ...headers,
+        ...(this.cfg.dryRun === true && method !== 'GET' ? { [DRY_RUN_HEADER]: 'true' } : {}),
+      };
       const res = await this.cfg.fetchImpl(`${this.cfg.baseUrl}${path}`, {
         method,
-        headers: {
-          'content-type': 'application/json',
-          ...sdkUserAgentHeaders(),
-          authorization: `Bearer ${this.cfg.apiKey}`,
-          ...headers,
-        },
+        headers: sentHeaders,
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
@@ -175,6 +233,11 @@ export class HttpClient {
       const parsed = text ? JSON.parse(text) : {};
       if (!res.ok) {
         throw parseApiError(res.status, parsed);
+      }
+      // An API that does not know the header performs the write: never hand
+      // its answer back as a verdict.
+      if (asksForDryRun(sentHeaders) && !isDryRunVerdict(parsed)) {
+        throw new DryRunNotHonoredError(method, path, res.status, parsed);
       }
       return parsed as TResponse;
     } finally {

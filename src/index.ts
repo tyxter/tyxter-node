@@ -11,6 +11,8 @@ export type { TyxterBootstrapOptions, TyxterClientOptions } from './client.js';
 export type * from './contracts.js';
 export type * from './display-name-contracts.js';
 export { TyxterApiError } from './api-error.js';
+/** @public Customer API; no code in this repository calls it. */
+export { DryRunNotHonoredError } from './dry-run.js';
 /** @public */
 export {
   InstagramMessage,
@@ -52,6 +54,7 @@ export {
 export {
   MessagesResource,
   type CreateMessageOptions,
+  type DryRunMessageOptions,
   type RetryMessageMediaTranscriptionOptions,
   type TypingIndicatorOptions,
 } from './resources/messages.js';
@@ -109,6 +112,8 @@ export {
 } from './resources/sandbox.js';
 /** @public */
 export { UsageResource } from './resources/usage.js';
+/** @public */
+export { UseCasesResource } from './resources/use-cases.js';
 export { verifyWebhookSignature } from './webhook-verifier.js';
 /** @public */
 export type { VerifyWebhookInput } from './webhook-verifier.js';

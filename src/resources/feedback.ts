@@ -4,6 +4,7 @@ import type {
   ListPublicFeedbackReportsQuery,
   ListPublicFeedbackReportsResponse,
   PublicFeedbackReportResponse,
+  ReplyToFeedbackRequest,
 } from '../contracts.js';
 import type { HttpClient } from '../client.js';
 import { toQs } from './internal.js';
@@ -38,10 +39,9 @@ export class FeedbackResource {
   }
 
   /**
-   * Report an unexpected failure. The SDK does NOT automatically attach request
-   * headers, environment variables, the original request body, or local config
-   * — only the `message`, optional `related_error`, and optional `context` you
-   * pass are sent.
+   * Submits feedback with a `message` and optional `type`, `related_error`, and `context`.
+   * The SDK does NOT automatically attach request headers, environment variables,
+   * the original request body, or local config.
    */
   async create(
     input: CreateFeedbackRequest,
@@ -52,5 +52,23 @@ export class FeedbackResource {
     };
     if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
     return this.http.request<FeedbackReceiptResponse>('POST', '/v1/feedback', input, headers);
+  }
+
+  /** Reply and return the detail of the report that holds the reply. */
+  async reply(
+    id: string,
+    input: ReplyToFeedbackRequest,
+    options: CreateFeedbackOptions = {},
+  ): Promise<PublicFeedbackReportResponse> {
+    const headers: Record<string, string> = {
+      'idempotency-key': options.idempotencyKey ?? generateIdempotencyKey(),
+    };
+    if (options.traceId) headers['tyxter-trace-id'] = options.traceId;
+    return this.http.request<PublicFeedbackReportResponse>(
+      'POST',
+      `/v1/feedback/${encodeURIComponent(id)}/messages`,
+      input,
+      headers,
+    );
   }
 }

@@ -12,6 +12,67 @@ A version bump alone publishes nothing.
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-16
+
+### Added
+
+- Beta: client-level dry run. `new Tyxter({ apiKey, dryRun: true })` and
+  `tyxter.withDryRun()` (a copy; the original client is unchanged) send the
+  `Tyxter-Dry-Run: true` header on every `POST`, `PATCH`, `PUT` and `DELETE`;
+  `GET` requests are unchanged. Tyxter runs the checks of the real call (for
+  some operations only that the call would be accepted; each operation's API
+  reference says what its dry run checks) and answers with the new
+  `DryRunVerdict`. Nothing the real call would create, change or send is
+  created, changed or sent; the request still counts against your rate limits
+  and is recorded as a use of your API key. Such a client types the verdict
+  as the result of every write method. A write that does not support a dry run throws a `TyxterApiError`
+  with code `dry_run_unsupported` and is not carried out. `Tyxter` takes a type
+  parameter, `Tyxter<true>` for a dry-run client; `Tyxter` alone is the client
+  without `dryRun`, as before. A non-boolean `dryRun` throws a `TypeError`.
+  A dry run answered with success but without a verdict (an API that predates
+  the header) throws the new `DryRunNotHonoredError`, whose `body` holds the
+  API's answer; the write may have been performed.
+- Beta: `messages.create(input, { dryRun: true })`, the `messages.send*` helpers
+  and the `whatsapp.send*` and `instagram.send*` helpers dry-run one send: they
+  send the `Tyxter-Dry-Run: true` header with the input unchanged and return a
+  `DryRunVerdict`, or throw the `TyxterApiError` the send would get. The SDK
+  exports `DryRunMessageOptions`. Calls without `dryRun`, or with
+  `dryRun: false`, send the same request as before; a non-boolean `dryRun`
+  throws a `TypeError` before any request.
+- `client.useCases.retrieveChecklist(useCase)` reads what the account still
+  needs before a use case can run, including during credit exhaustion. Its typed
+  `UseCaseChecklistResponse` gives each condition a status, a sentence for the
+  person and, where something is missing, a dashboard link for the person or
+  a docs link for the agent. The marketing campaign
+  (`send-a-marketing-campaign-from-your-app`) is the only use case with a
+  checklist.
+- `billing.payPlanInvoice(body, idempotencyKey)` pays an open card-plan invoice.
+  The SDK exports `PayPlanInvoiceRequest` and `PlanInvoicePaymentResponse`.
+- `billing.currentPlan()` returns `open_invoice` for a past-due plan with a recorded open invoice
+  and `null` otherwise. The field is optional on subscribe, change, and cancel results
+  because an idempotent replay can return a response stored before it existed.
+- `client.feedback.reply` posts a keyed follow-up and returns the detail of
+  the report holding the reply. A reply to a report that is still resolved or
+  dismissed at least 14 × 24 hours after its latest close returns a new report
+  with `follows_up` pointing to the original.
+- `client.feedback.get` returns `thread`. Feedback reads now type the
+  `waiting_on_customer` status, report type, follow-up links and dismissal metadata.
+- `client.feedback.create` accepts an optional `type`. The exported
+  `FeedbackReportType` covers `question`, `bug`, `request`, and `feature_request`.
+- `InboundMessageMutationWebhookEnvelope` types the opt-in `message.edited` and
+  `message.revoked` events for original inbound WhatsApp messages on Business-app numbers.
+  To receive either event, include its name in `subscribed_events` when calling
+  `client.webhookEndpoints.create` or `client.webhookEndpoints.update`. On update,
+  the supplied list replaces the existing list, so include all events the endpoint should receive.
+
+### Removed
+
+- The plan catalog drops `PlanOfferingResponse.annual_pix_fee_brl`. Use
+  `monthly_fee_brl` for the monthly subscription price.
+- Plan subscriptions now use a saved card. Omit `rail` or pass `stripe_card`.
+  `SubscriptionBillingRail` no longer includes `pix_annual`. The checkout response
+  drops `SubscribePlanResponse.pix` and the SDK drops `SubscribePixCheckout`.
+
 ## [0.15.0] — 2026-12-05
 
 ### Added

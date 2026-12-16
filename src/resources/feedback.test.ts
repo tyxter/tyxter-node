@@ -62,10 +62,21 @@ describe('FeedbackResource', () => {
     const { client, calls } = withCapture({
       id: 'fbr_1',
       object: 'feedback_report',
+      type: 'bug',
+      follows_up: null,
       status: 'open',
       message_excerpt: 'Webhook delivery failed.',
       created_at: '2026-08-26T12:00:00.000Z',
       latest_resolution: null,
+      thread: [
+        {
+          id: 'report:fbr_1',
+          author: 'customer',
+          body: 'Original report.',
+          created_at: '2026-08-26T12:00:00.000Z',
+          resolution: null,
+        },
+      ],
     });
 
     const report = await client.feedback.get('fbr_1');
@@ -74,13 +85,55 @@ describe('FeedbackResource', () => {
     expect(calls[0]?.method).toBe('GET');
     expect(calls[0]?.body).toBeUndefined();
     expect(calls[0]?.headers['idempotency-key']).toBeUndefined();
-    expect(report).toMatchObject({ object: 'feedback_report', id: 'fbr_1' });
+    expect(report.thread[0]).toMatchObject({
+      id: 'report:fbr_1',
+      author: 'customer',
+      body: 'Original report.',
+    });
+  });
+
+  it('posts a keyed reply to the encoded report path and returns the owning report', async () => {
+    const saved = {
+      id: 'fbr_linked',
+      object: 'feedback_report',
+      status: 'open',
+      type: 'bug',
+      follows_up: 'fbr/original',
+      message_excerpt: 'The issue recurred',
+      created_at: '2026-06-22T12:00:00.000Z',
+      latest_resolution: null,
+      thread: [
+        {
+          id: 'report:fbr_linked',
+          author: 'customer',
+          body: 'The issue recurred',
+          created_at: '2026-06-22T12:00:00.000Z',
+          resolution: null,
+        },
+      ],
+    };
+    const { client, calls } = withCapture(saved);
+    const input = { message: 'The issue recurred' };
+    const result = await client.feedback.reply('fbr/original', input, {
+      idempotencyKey: 'reply_1',
+      traceId: 'trc_reply',
+    });
+    expect(calls[0]).toMatchObject({
+      url: 'http://test/v1/feedback/fbr%2Foriginal/messages',
+      method: 'POST',
+      headers: { 'idempotency-key': 'reply_1', 'tyxter-trace-id': 'trc_reply' },
+      body: JSON.stringify(input),
+    });
+    expect(result).toEqual(saved);
+
+    await client.feedback.reply('fbr/original', input);
+    expect(calls[1]?.headers['idempotency-key']).toEqual(expect.any(String));
   });
 
   it('POSTs /v1/feedback with the body and an explicit idempotency key', async () => {
     const { client, calls } = withCapture();
     const receipt = await client.feedback.create(
-      { message: 'messages.send failed.', related_error: { code: 'internal_error' } },
+      { message: 'messages.send failed.', type: 'bug', related_error: { code: 'internal_error' } },
       { idempotencyKey: 'idem_1', traceId: 'trc_1' },
     );
     expect(calls[0]?.url).toBe('http://test/v1/feedback');
@@ -89,6 +142,7 @@ describe('FeedbackResource', () => {
     expect(calls[0]?.headers['tyxter-trace-id']).toBe('trc_1');
     expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({
       message: 'messages.send failed.',
+      type: 'bug',
       related_error: { code: 'internal_error' },
     });
     expect(receipt).toMatchObject({ object: 'feedback_receipt', redacted: true });

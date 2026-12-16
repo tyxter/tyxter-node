@@ -6,6 +6,9 @@ import type {
   CreditBalanceResponse,
   CurrentPlanResponse,
   ListPlansResponse,
+  PayPlanInvoiceRequest,
+  PlanInvoicePaymentResponse,
+  PlanMutationResponse,
   SubscribePlanRequest,
   SubscribePlanResponse,
   InvoiceDownloadResponse,
@@ -111,8 +114,11 @@ export class BillingResource {
     );
   }
 
-  async changePlan(body: ChangePlanRequest, idempotencyKey?: string): Promise<CurrentPlanResponse> {
-    return this.http.request<CurrentPlanResponse>(
+  async changePlan(
+    body: ChangePlanRequest,
+    idempotencyKey?: string,
+  ): Promise<PlanMutationResponse> {
+    return this.http.request<PlanMutationResponse>(
       'POST',
       '/v1/billing/plan/change',
       body,
@@ -120,13 +126,22 @@ export class BillingResource {
     );
   }
 
-  async cancelPlan(idempotencyKey?: string): Promise<CurrentPlanResponse> {
-    return this.http.request<CurrentPlanResponse>(
+  async cancelPlan(idempotencyKey?: string): Promise<PlanMutationResponse> {
+    return this.http.request<PlanMutationResponse>(
       'POST',
       '/v1/billing/plan/cancel',
       undefined,
       idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
     );
+  }
+
+  async payPlanInvoice(
+    body: PayPlanInvoiceRequest,
+    idempotencyKey: string,
+  ): Promise<PlanInvoicePaymentResponse> {
+    return this.http.request<PlanInvoicePaymentResponse>('POST', '/v1/billing/plan/pay', body, {
+      'Idempotency-Key': idempotencyKey,
+    });
   }
 
   async listInvoices(query: ListInvoicesQuery = {}): Promise<ListInvoicesResponse> {

@@ -152,10 +152,17 @@ export interface FeedbackRelatedError {
   trace_id?: string;
 }
 
+export type FeedbackReportType = 'question' | 'bug' | 'request' | 'feature_request';
+
 export interface CreateFeedbackRequest {
   message: string;
+  type?: FeedbackReportType;
   related_error?: FeedbackRelatedError;
   context?: Record<string, string>;
+}
+
+export interface ReplyToFeedbackRequest {
+  message: string;
 }
 
 export interface FeedbackReceiptResponse {
@@ -170,9 +177,12 @@ export interface ListPublicFeedbackReportsQuery {
   limit?: number;
 }
 
-export type PublicFeedbackReportStatus = 'open' | 'resolved' | 'dismissed';
+export type PublicFeedbackReportStatus = 'open' | 'waiting_on_customer' | 'resolved' | 'dismissed';
 
-export type PublicFeedbackReportResolution =
+export type FeedbackDismissReason =
+  'not_planned' | 'cannot_reproduce' | 'duplicate' | 'third_party' | 'no_response' | 'test';
+
+export type PublicFeedbackReportResolution = (
   | {
       disposition: 'resolved' | 'dismissed';
       public_summary: string;
@@ -182,20 +192,42 @@ export type PublicFeedbackReportResolution =
       disposition: 'reopened';
       public_summary: string | null;
       published_at: string;
-    };
+    }
+) & {
+  reason: FeedbackDismissReason | null;
+  duplicate_of: string | null;
+};
 
-export interface PublicFeedbackReportResponse {
+export interface FeedbackThreadItem {
+  id: string;
+  author: 'customer' | 'operator';
+  body: string | null;
+  created_at: string;
+  resolution: {
+    disposition: 'resolved' | 'dismissed' | 'reopened';
+    reason: FeedbackDismissReason | null;
+    duplicate_of: string | null;
+  } | null;
+}
+
+export interface PublicFeedbackReportListItem {
   id: string;
   object: 'feedback_report';
   status: PublicFeedbackReportStatus;
+  type: FeedbackReportType | null;
+  follows_up: string | null;
   message_excerpt: string;
   created_at: string;
   latest_resolution: PublicFeedbackReportResolution | null;
 }
 
+export interface PublicFeedbackReportResponse extends PublicFeedbackReportListItem {
+  thread: FeedbackThreadItem[];
+}
+
 export interface ListPublicFeedbackReportsResponse {
   object: 'list';
-  data: PublicFeedbackReportResponse[];
+  data: PublicFeedbackReportListItem[];
   has_more: boolean;
   next_cursor: string | null;
 }
@@ -604,6 +636,41 @@ export interface MessageResponse {
   trace_id: string;
 }
 
+/**
+ * Beta. The answer to a dry run of a write that would succeed: the API ran the
+ * checks of the real call and created, changed and sent nothing, so the verdict
+ * carries no ids, secrets or URLs of what the call would have made. A dry run
+ * the real call would refuse throws a `TyxterApiError` carrying that refusal;
+ * a write that does not support a dry run throws one with code
+ * `dry_run_unsupported`. A client built with `dryRun: true`, or a
+ * `withDryRun()` copy, types every write result as this verdict;
+ * `messages.create(input, { dryRun: true })` and the send helpers do the same
+ * for one send.
+ */
+export interface DryRunVerdict {
+  object: 'dry_run';
+  dry_run: true;
+  result: 'would_succeed';
+  /** `<resource>.<operation>` of the call, for example `messages.create`. */
+  operation: string;
+  environment: EnvironmentKind;
+  trace_id: string;
+  /**
+   * A send (`POST /v1/messages`) only: the send the checks resolved. The
+   * `template_*` fields are present on template sends only and name the
+   * approved template the checks resolved.
+   */
+  message?: {
+    channel: MessageChannel;
+    /** The request's recipient, echoed back. */
+    recipient: WhatsAppRecipientIdentity | { type: MessageIdentity['type']; id: string };
+    template_id?: string;
+    template_version_id?: string | null;
+    template_version?: number | null;
+    template_category?: string;
+  };
+}
+
 export interface MessageEventResponse {
   id: string;
   type: string;
@@ -797,15 +864,15 @@ export interface MessageDetailResponse extends MessageResponse {
   redacted_at: string | null;
   /**
    * Delivery-confirmation timeout stamp. Non-null once the provider accepted the
-   * send but no delivery status ever arrived inside the platform's confirmation
+   * send but its status did not advance inside the platform's confirmation
    * window: the message is `sent` and stays `sent`, and this is what tells you
    * the silence is abnormal rather than merely recent.
    *
    * It is not a status — the message can still be delivered or fail afterwards,
-   * and the stamp is cleared the moment any status lands. Pairs with the
-   * `message.delivery_timeout` webhook event and the same-named entry in
-   * `events`. Always `null` in sandbox, where statuses are delivered
-   * synchronously.
+   * and the stamp is cleared when the message advances to `delivered`, `read`,
+   * or `failed`. Pairs with the `message.delivery_timeout` webhook event and
+   * the same-named entry in `events`. Always `null` in sandbox, where statuses
+   * are delivered synchronously.
    */
   delivery_unconfirmed_at: string | null;
   events: MessageEventResponse[];
@@ -1100,10 +1167,7 @@ export interface MessageWebhookData {
   metadata: unknown | null;
 }
 
-export interface GroupMessageReceivedWebhookData extends MessageWebhookData {
-  group_id: string;
-  phone_number_id: string;
-  recipient: { type: 'whatsapp_group'; id: string };
+interface MessageReceivedWebhookData extends MessageWebhookData {
   content?: {
     type: string;
     text?: { body: string };
@@ -1115,6 +1179,19 @@ export interface GroupMessageReceivedWebhookData extends MessageWebhookData {
     interactive?: JsonObject;
     context?: MessageContext;
   };
+}
+/** Opt-in notifications about the original inbound WhatsApp message. A revoke omits content. */
+export type InboundMessageMutationWebhookEnvelope =
+  | WebhookEventEnvelope<'message.edited', MessageReceivedWebhookData>
+  | WebhookEventEnvelope<
+      'message.revoked',
+      Omit<MessageReceivedWebhookData, 'content'> & { content?: never }
+    >;
+
+export interface GroupMessageReceivedWebhookData extends MessageReceivedWebhookData {
+  group_id: string;
+  phone_number_id: string;
+  recipient: { type: 'whatsapp_group'; id: string };
 }
 export type GroupMessageReceivedWebhookEnvelope = WebhookEventEnvelope<
   'group.message_received',
@@ -1652,6 +1729,36 @@ export interface AccountProfileResponse {
   dashboard_owner: AccountProfileOwnerResponse | null;
 }
 
+// --- Use cases --------------------------------------------------------------
+
+export interface UseCaseChecklistResponse {
+  object: 'use_case_checklist';
+  use_case: 'send-a-marketing-campaign-from-your-app';
+  environment: EnvironmentKind;
+  ready: boolean;
+  items: Array<{
+    id:
+      | 'scopes'
+      | 'business_identity'
+      | 'whatsapp_connection'
+      | 'sender_number'
+      | 'meta_account_standing'
+      | 'credit'
+      | 'monthly_spend_cap'
+      | 'marketing_template'
+      | 'recipients';
+    status: 'met' | 'missing' | 'pending' | 'unknown' | 'not_required';
+    summary: string;
+    resolve: { by: 'person'; url: string } | { by: 'agent'; docs_url: string } | null;
+    details: {
+      missing_scopes?: string[];
+      codes?: string[];
+      observed_at?: string | null;
+      balance_brl?: string;
+    };
+  }>;
+}
+
 // --- Projects ---------------------------------------------------------------
 
 export interface EnvironmentResponse {
@@ -2107,13 +2214,12 @@ export interface ListRateCardsQuery {
 export type ListRateCardsResponse = ListResponse<RateCardResponse>;
 
 // --- Subscription plans ---
-export type SubscriptionBillingRail = 'stripe_card' | 'pix_annual';
+export type SubscriptionBillingRail = 'stripe_card';
 export interface PlanOfferingResponse {
   object: 'plan_offering';
   id: string;
   display_name: string;
   monthly_fee_brl: string;
-  annual_pix_fee_brl: string;
   platform_fee_multiplier: string;
   net_transport_rate_brl: string;
   throughput_tier: ThroughputTier;
@@ -2138,6 +2244,12 @@ export interface CurrentPlanResponse {
   current_period_end: string | null;
   cancel_at_period_end: boolean;
   salvy_byok_enabled: boolean;
+  /** The recorded open invoice while the plan is past due. Null otherwise. */
+  open_invoice: { invoice_id: string; amount_due_brl: string; created_at: string } | null;
+}
+export interface PlanMutationResponse extends Omit<CurrentPlanResponse, 'open_invoice'> {
+  /** Absent only on a replay stored before the field existed. Read the current plan for the current invoice. */
+  open_invoice?: CurrentPlanResponse['open_invoice'] | undefined;
 }
 export interface SubscribePlanRequest {
   plan_offering_id: string;
@@ -2146,17 +2258,21 @@ export interface SubscribePlanRequest {
 export interface ChangePlanRequest {
   plan_offering_id: string;
 }
-export interface SubscribePixCheckout {
-  charge_id: string;
-  amount_brl: string;
-  copy_paste: string | null;
-  qr_code_base64: string | null;
-  expires_at: string | null;
+export interface PayPlanInvoiceRequest {
+  payment_method_id?: string | undefined;
 }
+export type PlanInvoicePaymentResponse = {
+  object: 'plan_invoice_payment';
+  invoice_id: string;
+  amount_due_brl: string;
+  payment_method_id: string;
+} & (
+  | { status: 'paid'; stripe_payment_intent_id: string | null; stripe_client_secret: null }
+  | { status: 'requires_action'; stripe_payment_intent_id: string; stripe_client_secret: string }
+);
 export interface SubscribePlanResponse {
   object: 'subscription_checkout';
-  subscription: CurrentPlanResponse;
-  pix: SubscribePixCheckout | null;
+  subscription: PlanMutationResponse;
 }
 
 export interface LedgerEntryResponse {
