@@ -14,7 +14,7 @@ export class TyxterApiError extends Error {
   readonly code: string;
   readonly param?: string;
   readonly retryAfterMs?: number;
-  readonly retryable?: false;
+  readonly retryable?: boolean;
   readonly requestId?: string;
   readonly traceId?: string;
   readonly docUrl?: string;

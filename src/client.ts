@@ -1,6 +1,6 @@
 import { sdkUserAgentHeaders } from './user-agent.js';
 import type { CreateMessageRequest, MessageResponse } from './contracts.js';
-import { parseApiError } from './api-error.js';
+import { parseApiError, TyxterApiError } from './api-error.js';
 import {
   asksForDryRun,
   assertDryRunOption,
@@ -195,6 +195,32 @@ export class TyxterBootstrap {
   }
 }
 
+
+function parseJsonResponse(text: string): unknown {
+  if (!text) return {};
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function nonJsonBodyError(res: Response): TyxterApiError {
+  const contentType = res.headers.get('content-type') ?? 'no content-type';
+  const type =
+    res.status === 429
+      ? 'rate_limited'
+      : res.status >= 500
+        ? 'service_unavailable'
+        : 'internal_error';
+  return new TyxterApiError(res.status, {
+    type,
+    code: 'non_json_response',
+    message: `HTTP ${res.status} with non-JSON body (${contentType})`,
+    ...(res.status === 429 || res.status >= 500 ? { retryable: true } : {}),
+  });
+}
+
 export class HttpClient {
   constructor(
     private readonly cfg: {
@@ -230,9 +256,12 @@ export class HttpClient {
         signal: controller.signal,
       });
       const text = await res.text();
-      const parsed = text ? JSON.parse(text) : {};
+      const parsed = parseJsonResponse(text);
       if (!res.ok) {
-        throw parseApiError(res.status, parsed);
+        throw parsed === undefined ? nonJsonBodyError(res) : parseApiError(res.status, parsed);
+      }
+      if (parsed === undefined) {
+        throw new Error(`tyxter API returned HTTP ${res.status} with a non-JSON body`);
       }
       // An API that does not know the header performs the write: never hand
       // its answer back as a verdict.
@@ -295,9 +324,12 @@ export class PublicHttpClient {
         signal: controller.signal,
       });
       const text = await res.text();
-      const parsed = text ? JSON.parse(text) : {};
+      const parsed = parseJsonResponse(text);
       if (!res.ok) {
-        throw parseApiError(res.status, parsed);
+        throw parsed === undefined ? nonJsonBodyError(res) : parseApiError(res.status, parsed);
+      }
+      if (parsed === undefined) {
+        throw new Error(`tyxter API returned HTTP ${res.status} with a non-JSON body`);
       }
       return parsed as TResponse;
     } finally {

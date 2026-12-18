@@ -75,7 +75,7 @@ interface TyxterErrorBodyFields {
   message: string;
   param?: string;
   retry_after_ms?: number;
-  retryable?: false;
+  retryable?: boolean;
   request_id?: string;
   trace_id?: string;
   feedback?: ErrorFeedbackPointer;

@@ -415,3 +415,81 @@ describe('TyxterApiError', () => {
     },
   );
 });
+
+describe('non-JSON responses', () => {
+  function withRawResponse(status: number, body: string, contentType: string) {
+    const fetchImpl = vi.fn(async () => {
+      return new Response(body, { status, headers: { 'content-type': contentType } });
+    }) as unknown as typeof fetch;
+    return new Tyxter({
+      apiKey: 'tx_sandbox_aaaaaaaaaaaaaaaaaaaaaaaa',
+      baseUrl: 'http://test',
+      fetch: fetchImpl,
+    });
+  }
+
+  it('throws a TyxterApiError with status and retryable for a non-JSON 502 page', async () => {
+    const client = withRawResponse(
+      502,
+      '<!DOCTYPE html><html><body><h1>502 Bad Gateway</h1></body></html>',
+      'text/html',
+    );
+    const err = await client.messages.list().catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(TyxterApiError);
+    if (!(err instanceof TyxterApiError)) throw err;
+    expect(err.status).toBe(502);
+    expect(err.code).toBe('non_json_response');
+    expect(err.type).toBe('service_unavailable');
+    expect(err.retryable).toBe(true);
+    expect(err.message).toContain('HTTP 502');
+    expect(err.message).toContain('text/html');
+  });
+
+  it('marks a non-JSON 429 as retryable', async () => {
+    const client = withRawResponse(429, 'slow down', 'text/plain');
+    const err = await client.messages.list().catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(TyxterApiError);
+    if (!(err instanceof TyxterApiError)) throw err;
+    expect(err.status).toBe(429);
+    expect(err.type).toBe('rate_limited');
+    expect(err.retryable).toBe(true);
+  });
+
+  it('keeps the JSON error envelope path unchanged', async () => {
+    const client = withRawResponse(
+      503,
+      JSON.stringify({ error: { type: 'service_unavailable', code: 'down', message: 'Down', retryable: true } }),
+      'application/json',
+    );
+    const err = await client.messages.list().catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(TyxterApiError);
+    if (!(err instanceof TyxterApiError)) throw err;
+    expect(err.status).toBe(503);
+    expect(err.message).toBe('Down');
+    expect(err.retryable).toBe(true);
+  });
+
+  it('throws a clear Error when a successful response is not JSON', async () => {
+    const client = withRawResponse(200, '<html>ok</html>', 'text/html');
+    const err = await client.messages.list().catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(TyxterApiError);
+    expect((err as Error).message).toContain('non-JSON body');
+  });
+
+  it('applies the same handling to PublicHttpClient', async () => {
+    const { PublicHttpClient } = await import('./client.js');
+    const fetchImpl = vi.fn(async () => {
+      return new Response('<html>bad gateway</html>', {
+        status: 502,
+        headers: { 'content-type': 'text/html' },
+      });
+    }) as unknown as typeof fetch;
+    const client = new PublicHttpClient({ baseUrl: 'http://test', fetchImpl, defaultTimeoutMs: 1000 });
+    const err = await client.request('GET', '/x').catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(TyxterApiError);
+    if (!(err instanceof TyxterApiError)) throw err;
+    expect(err.status).toBe(502);
+    expect(err.retryable).toBe(true);
+  });
+});
