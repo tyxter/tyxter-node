@@ -27,6 +27,33 @@ export function isDryRunVerdict(value: unknown): value is DryRunVerdict {
 }
 
 /**
+ * Prints one `console.warn` for a write the API ran as a dry run although the
+ * request did not ask for one: a verdict with a `dry_run_reason`. The text
+ * carries the verdict's `operation` and `notice` and nothing else from the
+ * call: no key, no request, no other field of the answer; a verdict whose
+ * reason comes without a `notice` gets a fixed sentence instead. A `console`
+ * that is missing or throws is ignored, so the warning never changes the
+ * result.
+ */
+export function warnUnrequestedDryRun(verdict: DryRunVerdict): void {
+  try {
+    const operation = typeof verdict.operation === 'string' ? verdict.operation : 'a write';
+    const notice =
+      typeof verdict.notice === 'string' ? verdict.notice : 'Nothing was sent or changed.';
+    const sink = (globalThis as { console?: { warn?: unknown } }).console;
+    const warn = sink?.warn;
+    if (typeof warn !== 'function') return;
+    (warn as (message: string) => void).call(
+      sink,
+      `Tyxter: the API answered ${operation} with a dry-run verdict, although this client ` +
+        `did not ask for a dry run. ${notice} (Shown once per client.)`,
+    );
+  } catch {
+    // A failing console must not fail a call that already has its answer.
+  }
+}
+
+/**
  * Thrown when the SDK asked for a dry run (`Tyxter-Dry-Run: true`) and the API
  * answered with success but without a dry-run verdict. An API that does not
  * know the header carries the write out, so the write may have been performed:

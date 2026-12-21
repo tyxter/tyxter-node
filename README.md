@@ -3,8 +3,8 @@
 TypeScript and JavaScript client for the Tyxter Messaging API, with typed resources
 and a Node.js webhook signature verifier.
 
-This checkout contains SDK **0.16.0** from source commit
-`1907ec5a01d02b8855faab2450e5fa44f85dcda8`. [SOURCE.json](./SOURCE.json) records the selected source
+This checkout contains SDK **0.17.0** from source commit
+`cc77678cffe7c6cb94d0e718448d4ca90e3736c6`. [SOURCE.json](./SOURCE.json) records the selected source
 revision and SHA-256 digests of its SDK inputs. Runtime TypeScript files are copied
 without modification. Build configuration and repository guidance are generated
 for this standalone checkout.
@@ -45,6 +45,11 @@ Keep the same idempotency key when retrying the same write. The client accepts
 `https://api.tyxter.com` and the default timeout is 30 seconds. The client does
 not automatically retry requests. Use `TyxterApiError.retryAfterMs` when the API
 provides a retry delay, and handle transport errors separately.
+
+When a proxy or CDN answers with a page that is not JSON, the client throws a
+`TyxterApiError` with the HTTP `status` and `code` `'non_json_response'`. That
+answer does not say whether Tyxter processed the request, even when its status is
+2xx: retry a write only with the same idempotency key.
 
 For approved WhatsApp templates:
 

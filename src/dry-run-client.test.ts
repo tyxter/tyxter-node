@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Tyxter } from './client.js';
 import { DRY_RUN_WRITES } from './dry-run.js';
@@ -117,7 +117,12 @@ function flatten(spec: object, prefix = ''): string[] {
 }
 
 describe('client-level dry run', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('sends Tyxter-Dry-Run: true on every write and on no read, and answers each write with the verdict', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { client, calls } = capture({ dryRun: true });
     const writes: string[] = [];
     for (const member of membersOf(client)) {
@@ -142,6 +147,8 @@ describe('client-level dry run', () => {
     // The members a dry-run client types as resolving to the verdict are the
     // members that write.
     expect(writes.sort()).toEqual(flatten(DRY_RUN_WRITES).sort());
+    // Every verdict was asked for: a dry-run client never warns.
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('sends no dry-run header from a client without dryRun or with dryRun: false', async () => {
@@ -281,5 +288,157 @@ describe('client-level dry run', () => {
     // The same answers to a real write and to a read are returned as they are.
     await expect(client.contacts.optIn(optIn)).resolves.toEqual(contact);
     await expect(dry.contacts.list()).resolves.toEqual(contact);
+  });
+});
+
+describe('a dry run the client did not ask for', () => {
+  const OPT_IN = { phone: '+5511999999999', source: 'api' } as const;
+  const SEND = {
+    channel: 'whatsapp',
+    sender: { type: 'whatsapp_phone_number', id: 'phone_number_id' },
+    recipient: { type: 'phone_e164', id: '+5511999999999' },
+    message: { type: 'text', text: { body: 'secret order text' } },
+  } as const;
+  const FORCED = {
+    ...VERDICT,
+    dry_run_reason: 'sandbox_key',
+    notice:
+      'Nothing was sent or changed. Sandbox keys only check requests. Use a production key to make the real call.',
+  } satisfies DryRunVerdict;
+
+  /** A client over an API that answers every write with `FORCED`, asked for or not. */
+  function forced(
+    answer: (method: string) => unknown = (method) => (method === 'GET' ? {} : FORCED),
+  ) {
+    const calls: CapturedCall[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      const method = init?.method ?? 'GET';
+      calls.push({
+        url: String(url),
+        method,
+        headers: new Headers(init?.headers),
+        body: undefined,
+      });
+      return new Response(JSON.stringify(answer(method)), { status: 200 });
+    };
+    const client = new Tyxter({ apiKey: API_KEY, baseUrl: BASE_URL, fetch: fetchImpl });
+    return { client, calls };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('warns once per client with the notice, and returns each verdict as the result', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { client } = forced();
+
+    await expect(client.contacts.optIn(OPT_IN)).resolves.toEqual(FORCED);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const text = String(warn.mock.calls[0]?.[0]);
+    expect(text).toContain(FORCED.notice);
+    expect(text).toContain(FORCED.operation);
+    // Nothing of the request or the key: only the operation and the notice.
+    for (const secret of [API_KEY, '+5511999999999', 'secret order text', FORCED.trace_id]) {
+      expect(text).not.toContain(secret);
+    }
+
+    await expect(client.messages.create(SEND)).resolves.toEqual(FORCED);
+    await expect(client.contacts.optIn(OPT_IN)).resolves.toEqual(FORCED);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    // Another client has its own warning.
+    await forced().client.contacts.optIn(OPT_IN);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('warns for a reason without a notice, and once for media.upload, which uploads nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const reasonOnly = { ...VERDICT, dry_run_reason: 'sandbox_key' } satisfies DryRunVerdict;
+    const { client, calls } = forced(() => reasonOnly);
+
+    await expect(
+      client.media.upload({ kind: 'image', mime_type: 'image/png', byte_length: 4, body: 'data' }),
+    ).resolves.toEqual(reasonOnly);
+    expect(calls.map((call) => call.url)).toEqual([`${BASE_URL}/v1/media/uploads`]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('Nothing was sent or changed.');
+  });
+
+  it('never warns for a dry run that was asked for, nor for a real answer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { client } = forced();
+
+    // Asked for: per send, on a dry-run copy, and on a dryRun: true client.
+    await expect(client.messages.create(SEND, { dryRun: true })).resolves.toEqual(FORCED);
+    await expect(client.withDryRun().contacts.optIn(OPT_IN)).resolves.toEqual(FORCED);
+    const dryClient = new Tyxter({
+      apiKey: API_KEY,
+      baseUrl: BASE_URL,
+      dryRun: true,
+      fetch: async () => new Response(JSON.stringify(FORCED), { status: 200 }),
+    });
+    await dryClient.contacts.optIn(OPT_IN);
+    await dryClient.contacts.list();
+
+    // A real answer, and a read.
+    const real = forced(() => ({ id: 'ct_1', object: 'contact' }));
+    await expect(real.client.contacts.optIn(OPT_IN)).resolves.toEqual({
+      id: 'ct_1',
+      object: 'contact',
+    });
+    await forced(() => FORCED).client.contacts.list();
+    expect(warn).not.toHaveBeenCalled();
+
+    // The dry-run copy kept its own state: the client it came from still warns.
+    await client.contacts.optIn(OPT_IN);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('never warns for a dry run asked for in the body, and still warns for a later forced one', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // The API answers a `dry_run: true` body field with a verdict without a
+    // reason, and a write that did not ask with a forced verdict.
+    const calls: CapturedCall[] = [];
+    const client = new Tyxter({
+      apiKey: API_KEY,
+      baseUrl: BASE_URL,
+      fetch: async (url, init) => {
+        const body = typeof init?.body === 'string' ? init.body : undefined;
+        calls.push({
+          url: String(url),
+          method: init?.method ?? 'GET',
+          headers: new Headers(init?.headers),
+          body,
+        });
+        const answer = body?.includes('"dry_run":true') ? VERDICT : FORCED;
+        return new Response(JSON.stringify(answer), { status: 200 });
+      },
+    });
+
+    await expect(
+      client.contacts.optIn({ ...OPT_IN, dry_run: true } as typeof OPT_IN),
+    ).resolves.toEqual(VERDICT);
+    expect(calls[0]?.headers.has('tyxter-dry-run')).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+
+    // The client's one warning is still there for a forced dry run.
+    await expect(client.contacts.optIn(OPT_IN)).resolves.toEqual(FORCED);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain(FORCED.notice);
+  });
+
+  it('returns the verdict when console.warn throws or there is no console', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {
+      throw new Error('console closed');
+    });
+    await expect(forced().client.contacts.optIn(OPT_IN)).resolves.toEqual(FORCED);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal('console', undefined);
+    const outcome = await forced().client.contacts.optIn(OPT_IN);
+    vi.unstubAllGlobals();
+    expect(outcome).toEqual(FORCED);
   });
 });

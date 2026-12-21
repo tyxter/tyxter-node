@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { Tyxter } from './client.js';
+import { PublicHttpClient, Tyxter } from './client.js';
 import { TyxterApiError } from './api-error.js';
 import type { TyxterErrorBody, TyxterErrorResponse } from './contracts.js';
 
@@ -414,4 +414,53 @@ describe('TyxterApiError', () => {
       }
     },
   );
+});
+
+describe('a body that is not JSON', () => {
+  const page = '<!DOCTYPE html><html><body><h1>502 Bad Gateway</h1></body></html>';
+  const answer = (status: number, body: string, contentType: string) =>
+    vi.fn(
+      async () => new Response(body, { status, headers: { 'content-type': contentType } }),
+    ) as unknown as typeof fetch;
+  const clientWith = (fetchImpl: typeof fetch) =>
+    new Tyxter({ apiKey: 'tx_sandbox_aaaaaaaaaaaaaaaaaaaaaaaa', fetch: fetchImpl });
+
+  it.each([
+    [502, 'service_unavailable'],
+    [429, 'rate_limited'],
+    [403, 'internal_error'],
+    [200, 'internal_error'],
+  ])('keeps the HTTP status of a %i page on a send', async (status, type) => {
+    const error = await clientWith(answer(status, page, 'text/html'))
+      .messages.sendText({ to: '+5511999999999', text: 'hi' }, { idempotencyKey: 'k-1' })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TyxterApiError);
+    expect(error).toMatchObject({ status, type, code: 'non_json_response' });
+    expect((error as TyxterApiError).message).toContain('text/html');
+    // No claim about retrying: the page does not say whether the send happened.
+    expect((error as TyxterApiError).retryable).toBeUndefined();
+  });
+
+  it('keeps the HTTP status when a custom fetch returns no headers', async () => {
+    const fetchImpl = (async () => ({
+      ok: false,
+      status: 502,
+      text: async () => page,
+    })) as unknown as typeof fetch;
+    const error = await clientWith(fetchImpl)
+      .messages.list()
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 502, code: 'non_json_response' });
+  });
+
+  it('keeps the HTTP status on the client that has no API key', async () => {
+    const client = new PublicHttpClient({
+      baseUrl: 'http://test',
+      fetchImpl: answer(503, page, 'text/html'),
+      defaultTimeoutMs: 1_000,
+    });
+    const error = await client.request('GET', '/x').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TyxterApiError);
+    expect(error).toMatchObject({ status: 503, code: 'non_json_response' });
+  });
 });

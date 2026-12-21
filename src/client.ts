@@ -1,6 +1,6 @@
 import { sdkUserAgentHeaders } from './user-agent.js';
 import type { CreateMessageRequest, MessageResponse } from './contracts.js';
-import { parseApiError } from './api-error.js';
+import { parseApiError, readJsonBody } from './api-error.js';
 import {
   asksForDryRun,
   assertDryRunOption,
@@ -9,6 +9,7 @@ import {
   isDryRunVerdict,
   type DryRunView,
   type DryRunWrites,
+  warnUnrequestedDryRun,
 } from './dry-run.js';
 import { AccountResource } from './resources/account.js';
 import { AgentApiKeyDeviceAuthorizationsResource } from './resources/agent-api-key-device-authorizations.js';
@@ -196,6 +197,9 @@ export class TyxterBootstrap {
 }
 
 export class HttpClient {
+  /** Whether this client already warned about a dry run it did not ask for. */
+  private unrequestedDryRunWarned = false;
+
   constructor(
     private readonly cfg: {
       apiKey: string;
@@ -229,15 +233,29 @@ export class HttpClient {
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
-      const text = await res.text();
-      const parsed = text ? JSON.parse(text) : {};
+      const parsed = await readJsonBody(res);
       if (!res.ok) {
         throw parseApiError(res.status, parsed);
       }
+      const asked = asksForDryRun(sentHeaders);
       // An API that does not know the header performs the write: never hand
       // its answer back as a verdict.
-      if (asksForDryRun(sentHeaders) && !isDryRunVerdict(parsed)) {
+      if (asked && !isDryRunVerdict(parsed)) {
         throw new DryRunNotHonoredError(method, path, res.status, parsed);
+      }
+      // A write the API ran as a dry run although the request did not ask for
+      // one: its verdict names why in `dry_run_reason`, which the API sets on
+      // no dry run that was asked for, by header or by a `dry_run: true` body
+      // field. The verdict is still the result, and the client says so once.
+      if (
+        !asked &&
+        method !== 'GET' &&
+        !this.unrequestedDryRunWarned &&
+        isDryRunVerdict(parsed) &&
+        typeof parsed.dry_run_reason === 'string'
+      ) {
+        this.unrequestedDryRunWarned = true;
+        warnUnrequestedDryRun(parsed);
       }
       return parsed as TResponse;
     } finally {
@@ -294,8 +312,7 @@ export class PublicHttpClient {
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
-      const text = await res.text();
-      const parsed = text ? JSON.parse(text) : {};
+      const parsed = await readJsonBody(res);
       if (!res.ok) {
         throw parseApiError(res.status, parsed);
       }

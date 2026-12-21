@@ -12,6 +12,47 @@ A version bump alone publishes nothing.
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-21
+
+### Added
+
+- `MarketingUserActionWebhookEnvelope` and `MarketingUserActionWebhookData`
+  for production `marketing.user_action` link clicks and landing-page views.
+- `PlatformWebhookEnvelope` and `PlatformWebhookEventType` for the organization
+  credit notifications a platform endpoint receives. Narrow the envelope by
+  `type`; `source_event_id` is the same on every delivery of one event. New
+  envelope and data types cover `credit.low_balance`,
+  `credit.auto_topup_triggered`, `credit.auto_topup_failed` and
+  `credit.hard_block_reminder`. They describe platform deliveries: a service
+  endpoint keeps the fields it already received.
+- `CreditRefundedWebhookEnvelope` and `CreditRefundedWebhookData` for
+  `credit.refunded`. `kind` is `'cash'` for wallet credit and `'package'` for a
+  message package, which never debits the wallet.
+- `SalvyConnectionOperation` has two optional fields, `id` and `kind`
+  (`'initial_validation'`, `'rotation'` or `'discovery'`), so a poll can match
+  the operation it started. Receipts saved before these fields existed omit
+  both.
+- Beta: `DryRunVerdict` has two optional fields, `dry_run_reason`
+  (`'sandbox_key'` or `'sandbox_connection'`) and `notice`, present only when
+  the API ran a call as a dry run that did not ask for one. When a write is
+  answered with a verdict that has a `dry_run_reason`, the SDK returns the
+  verdict as before and, the first time on a client, prints one `console.warn`
+  with the verdict's `operation` and `notice`. A dry run you asked for, by the
+  header or by a `dry_run: true` body field, never warns. A missing or failing
+  `console` does not change the result.
+
+### Fixed
+
+- When a proxy or CDN answers an API request with a page that is not JSON, such
+  as an HTML 502, the SDK throws a `TyxterApiError` with the HTTP `status` and
+  `code` `'non_json_response'`. It used to throw a bare `SyntaxError` without
+  the status. The page does not say whether Tyxter processed the request, even
+  when its status is 2xx: retry a write only with the same idempotency key.
+  Thanks to @ghsaboias for the report
+  ([tyxter-node#1](https://github.com/tyxter/tyxter-node/issues/1)) and
+  @Beehtrix for the first fix
+  ([tyxter-node#2](https://github.com/tyxter/tyxter-node/pull/2)).
+
 ## [0.16.0] — 2026-12-16
 
 ### Added

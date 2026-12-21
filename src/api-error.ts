@@ -86,6 +86,35 @@ export class TyxterApiError extends Error {
   }
 }
 
+/**
+ * Reads an answer's body as JSON. A proxy, load balancer or CDN between the
+ * caller and the API can answer with its own page: that throws a
+ * `TyxterApiError` with the HTTP status, so the caller can tell an outage from
+ * a bug. It sets no `retryable`, because the answer does not say whether the
+ * request was processed.
+ */
+export async function readJsonBody(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    // A caller's own `fetch` can return a response without a real `Headers`.
+    const headers = res.headers as Partial<Headers> | undefined;
+    const contentType = headers?.get?.('content-type') ?? 'no content type';
+    throw new TyxterApiError(res.status, {
+      type:
+        res.status === 429
+          ? 'rate_limited'
+          : res.status >= 500
+            ? 'service_unavailable'
+            : 'internal_error',
+      code: 'non_json_response',
+      message: `HTTP ${res.status} with a body that is not JSON (${contentType}).`,
+    });
+  }
+}
+
 export function parseApiError(status: number, parsed: unknown): TyxterApiError | Error {
   if (
     typeof parsed === 'object' &&

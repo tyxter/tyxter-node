@@ -669,6 +669,20 @@ export interface DryRunVerdict {
     template_version?: number | null;
     template_category?: string;
   };
+  /**
+   * Present only when the API ran the call as a dry run although the request
+   * did not ask for one, and names why: `sandbox_key` when that was because of
+   * its sandbox API key, `sandbox_connection` when it was because of an MCP
+   * sign-in connection approved for the sandbox. Absent on a dry run you asked
+   * for.
+   */
+  dry_run_reason?: 'sandbox_key' | 'sandbox_connection';
+  /**
+   * Present with `dry_run_reason`, and only then: one fixed sentence per reason
+   * to show the person or agent making the call, saying that nothing was sent
+   * or changed and how to make the real call.
+   */
+  notice?: string;
 }
 
 export interface MessageEventResponse {
@@ -1120,6 +1134,22 @@ export interface WebhookEventEnvelope<TType extends string = string, TData = Jso
   trace_id: string;
   data: TData;
 }
+
+/** @public A number-level Meta action. The time is when the action occurred, in UTC. */
+export type MarketingUserActionWebhookData = {
+  phone_number_id: string;
+  occurred_at: string;
+  click_id?: string;
+} & (
+  | { action_type: 'marketing_messages_link_click'; click_component?: 'body' | 'cta' }
+  | { action_type: 'landing_page_view' }
+);
+
+/** @public Subscribe to marketing.user_action to receive both clicks and page views. */
+export type MarketingUserActionWebhookEnvelope = WebhookEventEnvelope<
+  'marketing.user_action',
+  MarketingUserActionWebhookData
+> & { environment: 'production' };
 
 type StoredWhatsAppSenderEvidence =
   | WhatsAppSenderEvidence
@@ -2888,6 +2918,9 @@ export type ProviderConnectionChannel =
 export type MetaConnectionChannel = 'whatsapp' | 'instagram';
 export type ProviderTokenSource = 'manual' | 'embedded_signup';
 export interface SalvyConnectionOperation {
+  /** Absent on receipts saved before operation identity was available. */
+  id?: string | undefined;
+  kind?: 'initial_validation' | 'rotation' | 'discovery' | undefined;
   state: 'queued' | 'succeeded' | 'failed';
   error_code:
     | 'salvy_credentials_invalid'
@@ -4315,6 +4348,18 @@ export interface TemplateAnalyticsResponse {
 }
 
 export type {
+  CreditLowBalanceWebhookData,
+  CreditLowBalanceWebhookEnvelope,
+  CreditAutoTopupTriggeredWebhookData,
+  CreditAutoTopupTriggeredWebhookEnvelope,
+  CreditAutoTopupFailedWebhookData,
+  CreditAutoTopupFailedWebhookEnvelope,
+  CreditHardBlockReminderWebhookData,
+  CreditHardBlockReminderWebhookEnvelope,
+  PlatformWebhookEnvelope,
+  PlatformWebhookEventType,
+  CreditRefundedWebhookData,
+  CreditRefundedWebhookEnvelope,
   CreditToppedUpWebhookData,
   CreditToppedUpWebhookEnvelope,
   CreditHardBlockLiftedWebhookData,
