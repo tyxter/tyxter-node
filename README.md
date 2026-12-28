@@ -3,8 +3,8 @@
 TypeScript and JavaScript client for the Tyxter Messaging API, with typed resources
 and a Node.js webhook signature verifier.
 
-This checkout contains SDK **0.17.0** from source commit
-`cc77678cffe7c6cb94d0e718448d4ca90e3736c6`. [SOURCE.json](./SOURCE.json) records the selected source
+This checkout contains SDK **0.18.0** from source commit
+`84791334800702c2960fd53488f6e4b0068ca7e3`. [SOURCE.json](./SOURCE.json) records the selected source
 revision and SHA-256 digests of its SDK inputs. Runtime TypeScript files are copied
 without modification. Build configuration and repository guidance are generated
 for this standalone checkout.
@@ -45,6 +45,17 @@ Keep the same idempotency key when retrying the same write. The client accepts
 `https://api.tyxter.com` and the default timeout is 30 seconds. The client does
 not automatically retry requests. Use `TyxterApiError.retryAfterMs` when the API
 provides a retry delay, and handle transport errors separately.
+
+The client uses the first credential it finds: `apiKey` in code, `TYXTER_API_KEY`,
+then (beta) the sign-in that `tyxter login` stored on this computer. The option
+`apiKey` is `string | undefined` for that reason. A key that is passed never becomes
+the one in the environment: a blank one is sent and refused, and so is `undefined`
+while `TYXTER_API_KEY` is set. An empty `TYXTER_API_KEY` counts as not set. A
+sign-in renews itself. There is one exception to the rule above: when the API answers
+a sign-in with 401 `sign_in_token_invalid`, which it does before reading the request,
+the client renews that sign-in and sends the request once more. It never sends it under
+another login. Without a usable sign-in a request throws a `TyxterSignInError`, whose
+message says what to do.
 
 When a proxy or CDN answers with a page that is not JSON, the client throws a
 `TyxterApiError` with the HTTP `status` and `code` `'non_json_response'`. That

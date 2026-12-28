@@ -31,3 +31,16 @@ jobs:
           cd "$consumer"
           pnpm add --ignore-scripts "$RUNNER_TEMP/tyxter.tgz"
           node smoke.mjs
+          cat > types.ts <<'TS'
+          import { Tyxter, TyxterApiError, TyxterBootstrap } from 'tyxter';
+          import { verifyWebhookSignature } from 'tyxter/webhook-verifier';
+          export const clients = [new Tyxter({ apiKey: 'key' }), new TyxterBootstrap()];
+          export const used = [TyxterApiError, verifyWebhookSignature];
+          import { TyxterSignInError } from 'tyxter';
+          import { readSignIn } from 'tyxter/sign-in';
+          export const withoutKey = [new Tyxter(), new Tyxter({ apiKey: undefined })];
+          export const ended = (error: TyxterSignInError) => error.code === 'sign_in_ended';
+          export const stored: Promise<{ api_url: string } | null> = readSignIn();
+          TS
+          "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --noEmit --strict --exactOptionalPropertyTypes \
+            --module nodenext --target es2021 --lib es2021,dom --types '' types.ts

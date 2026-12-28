@@ -79,6 +79,20 @@ describe('verifyWebhookSignature', () => {
     ).toBe(false);
   });
 
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+  ])('rejects a %s signature header without throwing', (_case, signature) => {
+    expect(
+      verifyWebhookSignature({
+        ...sandboxSignatureVector,
+        // JavaScript callers pass the framework's header value as it is.
+        signature: signature as unknown as string,
+        toleranceSeconds: Number.MAX_SAFE_INTEGER,
+      }),
+    ).toBe(false);
+  });
+
   it('rejects timestamps outside the replay tolerance', () => {
     expect(
       verifyWebhookSignature({

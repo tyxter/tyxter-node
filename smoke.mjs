@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { Tyxter, TyxterBootstrap, TyxterApiError } from 'tyxter';
+import { TyxterSignInError } from 'tyxter';
+import { readSignIn } from 'tyxter/sign-in';
 import { verifyWebhookSignature } from 'tyxter/webhook-verifier';
 
 assert.equal(typeof TyxterBootstrap, 'function');
 assert.equal(typeof TyxterApiError, 'function');
+assert.equal(typeof readSignIn, 'function');
+assert.equal(new TyxterSignInError('sign_in_ended', 'x').code, 'sign_in_ended');
+console.log('tyxter package: sign-in subpath passed');
 const calls = [];
 const client = new Tyxter({
   apiKey: 'package-smoke-key',

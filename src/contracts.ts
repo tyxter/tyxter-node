@@ -668,6 +668,40 @@ export interface DryRunVerdict {
     template_version_id?: string | null;
     template_version?: number | null;
     template_category?: string;
+    /**
+     * Beta. Template sends only: the approved header, body, footer and buttons
+     * with the request's values substituted. A part is `null` when the approved
+     * template has no text for it. A placeholder Tyxter cannot interpret stays
+     * as stored, and other component types are not shown. It does not predict
+     * how a phone displays the message or whether Meta delivers it.
+     */
+    template_content?: {
+      /** `text` is `null` unless `format` is `TEXT`. */
+      header: { format: string; text: string | null } | null;
+      body: string | null;
+      footer: string | null;
+      buttons: {
+        type: string;
+        text: string | null;
+        url: string | null;
+        phone_number: string | null;
+        /** The coupon code the request gives a `COPY_CODE` button. */
+        code: string | null;
+      }[];
+    };
+    /**
+     * Beta. Template sends only: Tyxter's fee for this one message at the
+     * current rate card, with your plan discount. It does not subtract prepaid
+     * message packages and does not include what Meta charges. `null` when no
+     * usable price exists, which does not change the verdict.
+     */
+    cost_estimate?: {
+      meter_id: string;
+      /** Decimal string with four places, for example `0.0300`. */
+      unit_amount_brl: string;
+      currency: 'brl';
+      rate_card_id: string;
+    } | null;
   };
   /**
    * Present only when the API ran the call as a dry run although the request
@@ -2014,6 +2048,7 @@ export type UsageSummaryGroupBy =
 
 export interface UsageQuery {
   period_start: string;
+  /** The end is not included: send the start of the next period. */
   period_end: string;
   environment?: EnvironmentKind;
   group_by?: UsageSummaryGroupBy;
@@ -2962,6 +2997,8 @@ export type ProviderConnectionOperationKind =
 export type ProviderConnectionOperationErrorCode =
   | 'whatsapp_credentials_invalid'
   | 'instagram_credentials_invalid'
+  | 'instagram_messaging_permission_missing'
+  | 'instagram_page_token_unavailable'
   | 'missing_whatsapp_scopes'
   | 'meta_token_foreign_app'
   | 'meta_phone_number_not_accessible'

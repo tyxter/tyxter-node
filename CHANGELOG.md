@@ -12,6 +12,44 @@ A version bump alone publishes nothing.
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-28
+
+### Added
+
+- Beta: `apiKey` is optional. Without it, the client uses the key in
+  `TYXTER_API_KEY`, which earlier versions did not read, and then the sign-in that
+  `tyxter login` stored on this computer, which it renews by itself. A key passed in
+  code wins. A passed key that is blank is refused as before, and so is `undefined`
+  while `TYXTER_API_KEY` is set. When there is no usable credential, the request
+  throws a `TyxterSignInError` that says what to do; it is not a `TyxterApiError`.
+  When the API refuses the token of a sign-in, the client renews it and sends that
+  one request again; it never repeats a request for any other reason, nor under a
+  login that took the place of its own. The `tyxter/sign-in` entry point is what the
+  Tyxter CLI uses to store it.
+- Beta: the `message` of a template send's `DryRunVerdict` has an optional
+  `template_content`: the approved header, body, footer and buttons with the
+  request's values substituted. It does not predict Meta's delivery.
+- Beta: the `message` of a template send's `DryRunVerdict` has an optional
+  `cost_estimate`: Tyxter's fee for that one message (`unit_amount_brl`,
+  `currency`, `meter_id`, `rate_card_id`) with your plan discount. It does not
+  subtract prepaid message packages or include what Meta charges. It is `null`
+  when no usable price exists; the verdict is the same.
+- `ProviderConnectionOperationErrorCode` has two more values,
+  `instagram_messaging_permission_missing` and `instagram_page_token_unavailable`.
+
+### Changed
+
+- Types that a wrapper may notice: `TyxterClientOptions.apiKey` is
+  `string | undefined`, `ConstructorParameters<typeof Tyxter>[0]` includes
+  `undefined` because `new Tyxter()` needs no argument, and the `HttpClient`
+  constructor takes either an `apiKey` or a stored sign-in.
+
+### Fixed
+
+- `verifyWebhookSignature` returns `false` when `signature` is `undefined` or
+  `null`. It threw a `TypeError`, so a JavaScript receiver that passed the
+  header as it arrived failed on a request without a signature.
+
 ## [0.17.0] — 2026-12-21
 
 ### Added

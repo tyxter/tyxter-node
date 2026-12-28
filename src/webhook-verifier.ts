@@ -16,6 +16,10 @@ export interface VerifyWebhookInput {
 }
 
 export function verifyWebhookSignature(input: VerifyWebhookInput): boolean {
+  // A request without the signature header reaches JavaScript callers as
+  // `undefined` or `null`. `Buffer.from` throws on both.
+  if (typeof input.signature !== 'string') return false;
+
   const tolerance = input.toleranceSeconds ?? 300;
   const ts = Number(input.timestamp);
   if (!Number.isFinite(ts)) return false;

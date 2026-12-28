@@ -1,6 +1,6 @@
 {
   "name": "tyxter",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Tyxter Messaging TypeScript/JavaScript SDK.",
   "license": "MIT",
   "type": "module",
@@ -32,6 +32,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./sign-in": {
+      "types": "./dist/sign-in.d.ts",
+      "default": "./dist/sign-in.js"
+    },
     "./webhook-verifier": {
       "types": "./dist/webhook-verifier.d.ts",
       "default": "./dist/webhook-verifier.js"
@@ -43,7 +47,7 @@
     "test": "vitest run --config vitest.config.mjs"
   },
   "devDependencies": {
-    "@types/node": "25.9.12",
+    "@types/node": "25.9.13",
     "typescript-7": "npm:typescript@7.1.2",
     "vitest": "5.1.2"
   }

@@ -12,6 +12,8 @@ export type * from './contracts.js';
 export type * from './display-name-contracts.js';
 export { TyxterApiError } from './api-error.js';
 /** @public Customer API; no code in this repository calls it. */
+export { TyxterSignInError } from './sign-in.js';
+/** @public Customer API; no code in this repository calls it. */
 export { DryRunNotHonoredError } from './dry-run.js';
 /** @public */
 export {

@@ -1,6 +1,6 @@
 import { sdkUserAgentHeaders } from './user-agent.js';
 import type { CreateMessageRequest, MessageResponse } from './contracts.js';
-import { parseApiError, readJsonBody } from './api-error.js';
+import { parseApiError, readJsonBody, TyxterApiError } from './api-error.js';
 import {
   asksForDryRun,
   assertDryRunOption,
@@ -11,6 +11,12 @@ import {
   type DryRunWrites,
   warnUnrequestedDryRun,
 } from './dry-run.js';
+import {
+  sdkEnvironment,
+  type TyxterSignInCredential,
+  TyxterSignInError,
+  TyxterSignInSession,
+} from './sign-in.js';
 import { AccountResource } from './resources/account.js';
 import { AgentApiKeyDeviceAuthorizationsResource } from './resources/agent-api-key-device-authorizations.js';
 import { AgenticPaymentsResource } from './resources/agentic-payments.js';
@@ -48,9 +54,17 @@ import { WebhookEndpointsResource } from './resources/webhook-endpoints.js';
 import { WebhookEventsResource } from './resources/webhook-events.js';
 
 export interface TyxterClientOptions<TDryRun extends boolean = false> {
-  apiKey: string;
+  /**
+   * Beta when omitted: the client uses `TYXTER_API_KEY`, then the sign-in that
+   * `tyxter login` stored on this computer, which it renews by itself. A key that
+   * is passed as `undefined` while `TYXTER_API_KEY` is set is refused: it was meant
+   * to be another key.
+   */
+  apiKey?: string | undefined;
+  /** With a stored sign-in, defaults to the API it was made for and accepts no other. */
   baseUrl?: string;
   fetch?: typeof fetch;
+  /** For each request. Renewing a stored sign-in has its own limit of 20 seconds. */
   defaultTimeoutMs?: number;
   /**
    * Beta. `true` makes every write of this client a dry run: each `POST`,
@@ -160,12 +174,23 @@ export class Tyxter<TDryRun extends boolean = false> {
   /** @deprecated Tyxter does not support WhatsApp Channel publishing. Calls are rejected by the API. */
   declare readonly whatsappChannels: ClientResource<TDryRun, 'whatsappChannels'>;
 
-  constructor(private readonly options: TyxterClientOptions<TDryRun>) {
+  private readonly options: TyxterClientOptions<TDryRun>;
+
+  constructor(options: TyxterClientOptions<TDryRun> = {}) {
     assertDryRunOption(options.dryRun, 'new Tyxter({ dryRun })');
-    const baseUrl = options.baseUrl ?? 'https://api.tyxter.com';
+    // A key that is passed must never act as whoever owns the one in the environment.
+    // Blank, or `undefined` beside that one, it goes out blank and the API refuses it.
+    const environmentKey = sdkEnvironment().TYXTER_API_KEY || undefined;
+    const omittedKey = environmentKey && 'apiKey' in options ? '' : environmentKey;
+    const apiKey = options.apiKey === undefined ? omittedKey : options.apiKey;
+    this.options = { ...options, apiKey };
     const http = new HttpClient({
-      apiKey: options.apiKey,
-      baseUrl,
+      ...(apiKey !== undefined
+        ? { apiKey, baseUrl: options.baseUrl ?? 'https://api.tyxter.com' }
+        : {
+            signIn: new TyxterSignInSession({ fetch: options.fetch }),
+            baseUrl: options.baseUrl,
+          }),
       fetchImpl: options.fetch ?? fetch,
       defaultTimeoutMs: options.defaultTimeoutMs ?? 30_000,
       ...(options.dryRun === true ? { dryRun: true } : {}),
@@ -196,14 +221,50 @@ export class TyxterBootstrap {
   }
 }
 
+interface Target {
+  readonly token: string;
+  readonly baseUrl: string;
+  /** A sign-in's request ends at its own API, so a refusal is known to come from there. */
+  readonly redirect?: 'error';
+}
+
+/** The stored sign-in's token, only for a request that goes to the API it was made for. */
+async function signInTarget(
+  signIn: TyxterSignInSession,
+  path: string,
+  chosenUrl?: string,
+  refused?: TyxterSignInCredential,
+) {
+  const credential = await signIn.credential(refused);
+  const { accessToken, apiUrl } = credential;
+  const baseUrl = chosenUrl ?? apiUrl;
+  const url = `${baseUrl}${path}`;
+  if (!URL.canParse(url) || new URL(url).origin !== new URL(apiUrl).origin) {
+    throw new TyxterSignInError(
+      'sign_in_for_another_api',
+      `The stored Tyxter sign-in is for ${apiUrl} and is never sent to ${baseUrl}.`,
+    );
+  }
+  return { credential, token: accessToken, baseUrl, redirect: 'error' as const };
+}
+
+function refusesSignIn(error: unknown): boolean {
+  return (
+    error instanceof TyxterApiError &&
+    error.status === 401 &&
+    error.code === 'sign_in_token_invalid'
+  );
+}
+
 export class HttpClient {
   /** Whether this client already warned about a dry run it did not ask for. */
   private unrequestedDryRunWarned = false;
 
   constructor(
-    private readonly cfg: {
-      apiKey: string;
-      baseUrl: string;
+    private readonly cfg: (
+      | { apiKey: string; baseUrl: string; signIn?: undefined }
+      | { apiKey?: undefined; baseUrl: string | undefined; signIn: TyxterSignInSession }
+    ) & {
       fetchImpl: typeof fetch;
       defaultTimeoutMs: number;
       /** Send `Tyxter-Dry-Run: true` on every request whose method is not `GET`. */
@@ -217,21 +278,60 @@ export class HttpClient {
     body?: unknown,
     headers: Record<string, string> = {},
   ): Promise<TResponse> {
+    const { signIn } = this.cfg;
+    const serialize = () => (body ? JSON.stringify(body) : undefined);
+    if (!signIn) {
+      const { apiKey, baseUrl } = this.cfg;
+      return this.sendToTarget<TResponse>(
+        { token: apiKey, baseUrl },
+        method,
+        path,
+        serialize,
+        headers,
+      );
+    }
+    // Read what the caller passed now: they may reuse the object after this call.
+    const payload = serialize();
+    const passedHeaders = { ...headers };
+    const sendTo = (target: Target) =>
+      this.sendToTarget<TResponse>(target, method, path, () => payload, passedHeaders);
+    const target = await signInTarget(signIn, path, this.cfg.baseUrl);
+    try {
+      return await sendTo(target);
+    } catch (refusal) {
+      // The API refuses a sign-in token before it reads the request, so sending
+      // it once more with a renewed token cannot repeat a write.
+      if (!refusesSignIn(refusal)) throw refusal;
+      const next = await signInTarget(signIn, path, this.cfg.baseUrl, target.credential);
+      return sendTo(next).catch((error: unknown) => {
+        throw refusesSignIn(error) ? signIn.ended(next.credential, error) : error;
+      });
+    }
+  }
+
+  private async sendToTarget<TResponse>(
+    { token, baseUrl, redirect }: Target,
+    method: 'GET' | 'POST' | 'DELETE' | 'PATCH' | 'PUT',
+    path: string,
+    serialize: () => string | undefined,
+    headers: Record<string, string>,
+  ): Promise<TResponse> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.cfg.defaultTimeoutMs);
     try {
       const sentHeaders = {
         'content-type': 'application/json',
         ...sdkUserAgentHeaders(),
-        authorization: `Bearer ${this.cfg.apiKey}`,
+        authorization: `Bearer ${token}`,
         ...headers,
         ...(this.cfg.dryRun === true && method !== 'GET' ? { [DRY_RUN_HEADER]: 'true' } : {}),
       };
-      const res = await this.cfg.fetchImpl(`${this.cfg.baseUrl}${path}`, {
+      const res = await this.cfg.fetchImpl(`${baseUrl}${path}`, {
         method,
         headers: sentHeaders,
-        body: body ? JSON.stringify(body) : undefined,
+        body: serialize(),
         signal: controller.signal,
+        ...(redirect ? { redirect } : {}),
       });
       const parsed = await readJsonBody(res);
       if (!res.ok) {
